@@ -188,7 +188,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
       <div style="border:2px dashed var(--line);padding:2rem;text-align:center;border-radius:12px;background:#f7f9fc">
         <input type="file" id="mdInput" accept=".md,.txt" style="border:none;background:transparent">
       </div>
-      <p class="kf-hint" style="margin-top:.6rem">Accepte : le <b>storyboard</b> (plans en gras « P01 · 0:00–0:06 · 6 s · … » et tableau des plans), puis le fichier des <b>prompts Flow</b> pour ajouter les animations, ou l'ancien format « ## P1 - Titre ». Réimporter une nouvelle version met les plans à jour sans perdre images ni vidéos.</p>
+      <p class="kf-hint" style="margin-top:.6rem">Accepte : le <b>storyboard</b> (plans en gras « P01 · 0:00–0:06 · 6 s · … » et tableau des plans), puis le fichier des <b>prompts Flow</b> pour ajouter les animations, ou l'ancien format « ## P1 - Titre ». Réimporter une nouvelle version met les plans à jour sans perdre images ni vidéos, et range les plans dans l'ordre du fichier (un plan ajouté comme P02b se place après P02a). Un plan peut lister plusieurs images dans la colonne Image : la première est l'image de début.</p>
       <div id="mdPreview" class="hidden" style="margin-top:1rem">
         <div class="status" id="mdStatus"></div>
         <div id="mdShotsPreview" style="margin-top:.5rem;max-height:200px;overflow-y:auto"></div>
@@ -470,8 +470,7 @@ $('pushToGithubBtn').onclick = async () => {
         title: s.title,
         anim_prompt: s.anim_prompt || s.script || s.description || "Cinematic motion",
         images: s.images.map(img => ({ url: img.url })),
-        video_url: s.video_url || null,
-        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
+        video_url: s.video_url || null,        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
         first_frame: kf.start,
         last_frame: kf.end,
         seconds: clampSeconds(s.clip_seconds || s.duration),
@@ -802,8 +801,7 @@ function parseScenarioMd(text) {
     const typeTxt = type.join(', ');
     const norm = x => cleanMd(x).toLowerCase().replace(/[.\s]+$/, '');
     const anim_note = [t.anim, ...notes.filter(n => norm(n) !== norm(t.anim || ''))].filter(Boolean).join(' — ');
-    const anim_type = animTypeOf(b.ident || t.ident, anim_note);
-    const shot = {
+    const anim_type = animTypeOf(b.ident || t.ident, anim_note);    const shot = {
       ident: b.ident || t.ident,
       title: t.contenu || typeTxt || 'Plan',
       description: [typeTxt && typeTxt + '.', desc || t.contenu].filter(Boolean).join(' '),
@@ -813,8 +811,7 @@ function parseScenarioMd(text) {
       duration: dur || t.duration || 5,
       images: [], image_files: t.image_files || [],
       anim_note, anim_type, time, sequence: b.seq || ''
-    };
-    if (t.endFromNext) shot.kf_end = 'next'; // « P08.png → P09.png » : fin = image du plan suivant
+    };    if (t.endFromNext) shot.kf_end = 'next'; // « P08.png → P09.png » : fin = image du plan suivant
     return shot;
   });
   return shots.filter(s => s.ident);
@@ -827,11 +824,15 @@ function parseScenarioMd(text) {
 //   - **Durée :** 4 s.   - **Entrées :** `P08.png` (première image), `P09.png` (dernière image).
 //   ```text  …prompt…  ```
 // =====================================================================
+// Un clip = un titre « ## », numéroté ou non : « ## 1. P02 — … » ou « ## P02b — … ».
+// Les « ### » (versions v02, v03…) restent dans le clip au-dessus ; un titre « ## » qui ne
+// commence pas par un plan (« ## Réglages communs ») ne crée pas de clip.
+const FLOW_HEAD_RE = /^##\s+(?=(?:\d+\.\s*)?P\d{1,3}[a-z]?\b)/mi;
 function parseFlowMd(text) {
   text = text.replace(/\r/g, '');
   const neg = (text.match(/n[ée]gatif[^\n]*\n+```[a-z]*\n([\s\S]*?)```/i) || [])[1] || '';
   const clips = [];
-  for (const part of text.split(/^##\s+(?=\d+\.\s)/m).slice(1)) {
+  for (const part of text.split(new RegExp(FLOW_HEAD_RE.source, 'gmi')).slice(1)) {
     const head = part.split('\n')[0];
     const ident = (head.match(/P\d{1,3}[a-z]?/i) || [])[0];
     const pm = part.match(/```[a-z]*\n([\s\S]*?)```/);
@@ -839,7 +840,7 @@ function parseFlowMd(text) {
     const before = part.slice(0, pm.index); // les notes du clip sont avant le prompt
     const field = name => { const m = before.match(new RegExp('\\*\\*\\s*' + name + '[^*]*:\\s*\\*\\*\\s*(.+)', 'i')); return m ? cleanMd(m[1]) : ''; };
     const mode = field('Mode'), entries = field('Entr');
-    const endIdent = (head.match(/^\d+\.\s*P\d{1,3}[a-z]?\s*→\s*(P\d{1,3}[a-z]?)/i) || [])[1] || '';
+    const endIdent = (head.match(/^(?:\d+\.\s*)?P\d{1,3}[a-z]?\s*→\s*(P\d{1,3}[a-z]?)/i) || [])[1] || '';
     clips.push({
       ident, endIdent,
       wantsEnd: /derni[eè]re/i.test(mode) || /derni[eè]re image/i.test(entries),
@@ -1331,7 +1332,6 @@ function renderImgGrid() {
 let TEMP_KIND = 'shots', TEMP_FLOW = null;
 const sameIdent = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const ANIM_LABEL = { clip: '🎬 clip', fixe: '🖼️ fixe', montage: '✂️ montage' };
-
 $('mdInput').onchange = async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -1435,6 +1435,25 @@ $('confirmImportBtn').onclick = async () => {
       await LocalAPI.saveShot(s);
       added++;
     }
+  }
+  // L'ordre du fichier importé fait foi : un plan ajouté (P02b…) se range à sa place, pas en fin de liste.
+  // Les plans absents du fichier restent derrière le plan qui les précédait.
+  SHOTS = await LocalAPI.getShots();
+  const importedKeys = TEMP_SHOTS.map(s => (s.ident || '').toLowerCase()).filter(Boolean);
+  const isImported = s => !!s.ident && importedKeys.includes(s.ident.toLowerCase());
+  const followers = new Map(); let anchor = null;
+  for (const s of SHOTS) {
+    if (isImported(s)) { anchor = s.ident.toLowerCase(); continue; }
+    if (!followers.has(anchor)) followers.set(anchor, []);
+    followers.get(anchor).push(s);
+  }
+  const sorted = [...(followers.get(null) || [])];
+  for (const k of [...new Set(importedKeys)]) {
+    const s = SHOTS.find(x => sameIdent(x.ident, k));
+    if (s) sorted.push(s, ...(followers.get(k) || []));
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].order !== i + 1) { sorted[i].order = i + 1; await LocalAPI.saveShot(sorted[i]); }
   }
   SHOTS = await LocalAPI.getShots();
   TEMP_SHOTS = [];
@@ -1871,9 +1890,11 @@ $('uploadAllBtn').onclick = () => {
     const targetsOf = name => {
       const base = name.replace(/\.[^.]+$/, '').toLowerCase(), parts = base.split(/[_\s]+/);
       return SHOTS.filter(s => (s.image_files && s.image_files.length)
-        ? s.image_files[0].toLowerCase() === name.toLowerCase()          // 1er fichier = image de début du plan
+        ? s.image_files.some(f => f.toLowerCase() === name.toLowerCase()) // tout fichier de la colonne Image
         : !!s.ident && (base === s.ident.toLowerCase() || parts.includes(s.ident.toLowerCase())));
     };
+    // Le 1er fichier de la colonne Image est l'image de début : il passe en tête du plan
+    const isFirstListed = (s, name) => !!(s.image_files && s.image_files.length && s.image_files[0].toLowerCase() === name.toLowerCase());
     const leftovers = []; let byName = 0;
     for (const file of files) {
       const targets = targetsOf(file.name);
@@ -1882,7 +1903,14 @@ $('uploadAllBtn').onclick = () => {
       for (const s of targets) {
         if (!s.images) s.images = [];
         const i = s.images.findIndex(im => im.name === file.name);
-        if (i >= 0) s.images[i] = { url, name: file.name }; else s.images.push({ url, name: file.name }); // réimport = remplacement
+        if (i >= 0) s.images[i] = { url, name: file.name }; // réimport = remplacement
+        else if (isFirstListed(s, file.name) && s.images.length) {
+          // image de début ajoutée après les autres : on la met en tête et on recale les images clés
+          s.images.unshift({ url, name: file.name });
+          if (Number.isInteger(s.kf_end)) s.kf_end += 1;
+          s.kf_start = 0;
+        }
+        else s.images.push({ url, name: file.name });
         await LocalAPI.saveShot(s);
       }
       byName++;
