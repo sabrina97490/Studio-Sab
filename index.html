@@ -110,6 +110,26 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
 .kf-type.clip{background:#fde9d9;color:#8a3510}
 .kf-type.montage{background:#ece6f5;color:#4b3a78}
 .kf-hint.warn{color:#9a4508}
+/* Voix */
+.vc-head{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap;margin-bottom:.5rem}
+.vc-head b{font:800 1rem var(--sans);color:var(--navy)}
+.vc-head span{font:500 12px var(--sans);color:var(--ink2)}
+.vc-cast{display:grid;grid-template-columns:minmax(200px,1.2fr) minmax(200px,1.5fr) auto auto;gap:.5rem;align-items:center}
+@media(max-width:820px){.vc-cast{grid-template-columns:1fr}}
+.vc-cast select{min-height:38px;font:500 12px var(--sans)}
+.vc-line{display:grid;grid-template-columns:auto 1fr auto;gap:.6rem;align-items:center;padding:.55rem .2rem;border-top:1px dashed var(--line)}
+.vc-id{font:800 12px var(--mono);color:var(--navy);background:#fff;border:1px solid var(--line);border-radius:6px;padding:.15rem .45rem;white-space:nowrap}
+.vc-text{font:500 13px var(--sans);color:var(--ink)}
+.vc-text small{display:block;font:500 11px var(--mono);color:var(--ink2);margin-top:2px}
+.vc-tag{color:#8a3510;font:600 12px var(--mono)}
+.vc-takes{display:flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.vc-take{display:inline-flex;align-items:center;gap:.2rem;border:1px solid var(--line);border-radius:99px;padding:.1rem .25rem .1rem .5rem;background:#fff;font:600 11px var(--mono);color:var(--ink2)}
+.vc-take.on{border-color:var(--navy);background:#e6eef7;color:var(--navy)}
+.vc-take button{border:none;background:transparent;cursor:pointer;font:700 12px var(--mono);color:inherit;padding:.15rem .3rem;border-radius:99px;min-height:26px}
+.vc-take button:hover{background:var(--navy);color:#fff}
+.vc-stale{color:#9a4508}
+.shot-voices{padding:.5rem .9rem;border-top:1px solid var(--line);background:#fbfcfe}
+.shot-voices .row-v{display:flex;gap:.5rem;align-items:center;font:500 12px var(--sans);padding:.15rem 0}
 </style>
 </head>
 <body>
@@ -285,12 +305,32 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
 
   <section id="tab-genvoice" class="hidden">
     <div class="card">
-      <div class="card-head"><b>Voix Off (Puter.js)</b></div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+      <div class="card-head"><b>🎙️ Script des voix</b></div>
+      <div style="display:flex;gap:.8rem;align-items:center;flex-wrap:wrap">
+        <div style="flex:1;min-width:260px;border:2px dashed var(--line);border-radius:12px;background:#f7f9fc;padding:.6rem">
+          <input type="file" id="voiceMdInput" accept=".md,.txt" style="border:none;background:transparent">
+        </div>
         <span id="puterStatus" style="font-weight:bold; color:var(--orange);">Vérification...</span>
-        <button class="btn btn-cyan" id="puterLoginBtn">🔑 Se connecter</button>
+        <button class="btn btn-cyan" id="puterLoginBtn">🔑 Se connecter à Puter</button>
       </div>
-      <div class="row">
+      <div class="row" style="grid-template-columns:2fr 1fr 1fr;margin-top:.4rem">
+        <div><label class="lab">Clé API Fish Audio</label><input type="password" id="fishKey" autocomplete="off" placeholder="Ta clé fish.audio"></div>
+        <div><label class="lab">Modèle Fish</label><input type="text" id="fishModel" placeholder="s2.1-pro-free"></div>
+        <div><label class="lab">Relais local (secours)</label><input type="text" id="fishRelay" placeholder="http://localhost:5174"></div>
+      </div>
+      <div id="voiceSummary" class="status hidden"></div>
+      <div style="display:flex;gap:.5rem;margin-top:.8rem;flex-wrap:wrap">
+        <button class="btn btn-gold" id="voiceGenAllBtn" style="flex:2">🎙️ Générer toutes les répliques manquantes (2 versions)</button>
+        <button class="btn btn-cyan" id="voiceDropBtn" style="flex:1">📎 Déposer des fichiers audio</button>
+      </div>
+      <p class="kf-hint" style="margin-top:.6rem">Les fichiers déposés sont rangés d'après leur nom : <b>M01-a.mp3</b> → réplique M01, version a. Un fichier qui porte le nom d'un personnage (« Claire.m4a ») devient sa <b>prise complète</b>. Fish Audio refuse les appels directs d'une page web : l'app passe par Puter (chiffré de bout en bout, ta clé n'est pas lue en chemin), sinon par le relais de Voix Off Studio / Narra s'il est lancé.</p>
+      <div id="voiceProgress"></div>
+    </div>
+    <div id="voiceCast"></div>
+
+    <details class="card">
+      <summary style="cursor:pointer;font:700 11px var(--mono);text-transform:uppercase;color:var(--ink2)">Ancien mode : lire le script de chaque plan avec une seule voix</summary>
+      <div class="row" style="margin-top:1rem">
         <div><label class="lab">Choisir la voix</label><select id="voiceSelect"><option value="Remi|neural" selected>Rémi (Homme)</option><option value="Lea|neural">Léa (Femme)</option><option value="browser">Voix du navigateur</option></select></div>
         <div style="display:flex; align-items:center; padding-top:20px;"><label style="margin:0; cursor:pointer; display:flex; gap:8px;"><input type="checkbox" id="voiceEnabled" checked> Activer Voix</label></div>
       </div>
@@ -299,7 +339,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
         <button class="btn btn-gold" id="generateVoicesBtn" style="flex:2">🎙️ Générer toutes les voix</button>
       </div>
       <div id="genVoiceSteps" style="margin-top:1rem"></div>
-    </div>
+    </details>
   </section>
 
   <section id="tab-export" class="hidden">
@@ -310,8 +350,9 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
       <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem">
         <button class="btn-mega" id="exportZipBtn" style="flex:2;min-width:240px;margin-top:0">📦 Tout exporter (projet complet)</button>
         <button class="btn-mega" id="exportVideosBtn" style="flex:1;min-width:200px;margin-top:0;background:#0b6b4c">🎞️ Vidéos seulement</button>
+        <button class="btn-mega" id="exportVoicesBtn" style="flex:1;min-width:200px;margin-top:0;background:#6b2f8a">🎙️ Voix seulement</button>
       </div>
-      <p class="kf-hint" style="margin-top:.6rem"><b>Tout exporter</b> : images, vidéos, montage.txt, storyboard.md et projet.json (réimportable). <b>Vidéos seulement</b> : les clips numérotés dans l'ordre du storyboard, prêts pour le montage.</p>
+      <p class="kf-hint" style="margin-top:.6rem"><b>Tout exporter</b> : images, vidéos, montage.txt, storyboard.md et projet.json (réimportable). <b>Vidéos seulement</b> : les clips numérotés dans l'ordre du storyboard, prêts pour le montage. <b>Voix seulement</b> : les répliques nommées comme dans le script (M01-a.mp3…).</p>
       <div id="exportStatus" class="status hidden"></div>
     </div>
   </section>
@@ -860,13 +901,78 @@ function parseFlowMd(text) {
   return { clips, negative: neg.trim() };
 }
 
+// =====================================================================
+// SCRIPT DES VOIX (« …-script-voix.md »)
+//   | Personnage | Âge | La voix | Le jeu |          ← fiche des personnages
+//   ## 1. Claire : ta voix… / ### Marc               ← section d'un personnage
+//   | N° | Plan | Réplique (ou « À coller… ») | Durée visée | Jeu |
+//   | Temps | Plan | Qui | Réplique |                 ← ordre du film (facultatif)
+// =====================================================================
+const isVoiceMd = t => /^\s*\|\s*N°\s*\|\s*Plan\s*\|/mi.test(t);
+const voiceKey = name => String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+
+function parseVoiceMd(text) {
+  const clean = s => String(s || '').replace(/`([^`]*)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1').replace(/\s+/g, ' ').trim();
+  const lines = text.replace(/\r/g, '').split('\n');
+  const title = clean((lines.find(l => /^#\s/.test(l)) || '').replace(/^#\s*/, ''));
+  const characters = [], voiceLines = [], filmOrder = [];
+  let heading = '', cols = null, kind = null;
+  const cellsOf = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  const findChar = h => {
+    const hk = voiceKey(h);
+    return characters.find(c => hk.includes(c.key)) || characters.find(c => hk.includes(c.key.split('_')[0] + '_') || hk.split('_').includes(c.key.split('_')[0]));
+  };
+  for (const l of lines) {
+    const h = l.match(/^\s*#{2,4}\s+(.*)$/);
+    if (h) { heading = clean(h[1]); cols = null; continue; }
+    if (!/^\s*\|/.test(l)) { cols = null; continue; }
+    const cells = cellsOf(l);
+    if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+    if (!cols) {
+      cols = cells.map(c => clean(c).toLowerCase());
+      kind = cols[0].startsWith('personnage') ? 'chars' : cols[0] === 'n°' ? 'lines' : (cols[0] === 'temps' && cols.includes('qui')) ? 'order' : null;
+      continue;
+    }
+    const get = name => { const i = cols.findIndex(c => c.startsWith(name)); return i >= 0 ? (cells[i] || '') : ''; };
+    if (kind === 'chars') {
+      const full = clean(cells[0]);
+      characters.push({ key: voiceKey(full), name: clean(full.replace(/\(.*?\)/g, '')), note: (full.match(/\((.*?)\)/) || [])[1] || '',
+        age: clean(get('âge') || get('age')), voiceDesc: clean(get('la voix') || get('voix')), jeu: clean(get('le jeu') || get('jeu')), own: false });
+    } else if (kind === 'lines') {
+      const id = clean(cells[0]).toUpperCase();
+      if (!/^[A-Z]\d{1,3}$/.test(id)) continue;
+      let ch = findChar(heading);
+      if (!ch) { ch = { key: voiceKey(heading) || 'voix', name: heading || 'Voix', note: '', age: '', voiceDesc: '', jeu: '', own: false }; characters.push(ch); }
+      if (/ta voix|ma voix|au t[ée]l[ée]phone|enregistr/i.test(heading)) ch.own = true;
+      const raw = clean(cols.findIndex(c => c.startsWith('réplique') || c.startsWith('replique') || c.startsWith('à coller') || c.startsWith('texte')) >= 0
+        ? cells[cols.findIndex(c => c.startsWith('réplique') || c.startsWith('replique') || c.startsWith('à coller') || c.startsWith('texte'))] : cells[2]);
+      voiceLines.push({ id, char: ch.key, plan: clean(get('plan')).toUpperCase().replace(/^P(\d)/, 'P$1'),
+        text: raw.replace(/^«\s*|\s*»$/g, ''), target: parseFloat(clean(get('dur')).replace(',', '.')) || 0, jeu: clean(get('jeu')) });
+    } else if (kind === 'order') {
+      const qui = clean(get('qui'));
+      const ids = [];
+      for (const m of qui.matchAll(/\b([A-Z])(\d{2})(?:\s*(?:à|-|–)\s*\1(\d{2}))?\b/g)) {
+        const a = +m[2], b = m[3] ? +m[3] : a;
+        for (let n = a; n <= b; n++) ids.push(m[1] + String(n).padStart(2, '0'));
+      }
+      filmOrder.push(...ids);
+    }
+  }
+  // Ordre : celui du film s'il est donné, sinon l'ordre du fichier
+  voiceLines.forEach((v, i) => { const k = filmOrder.indexOf(v.id); v.order = k >= 0 ? k : 1000 + i; });
+  voiceLines.sort((a, b) => a.order - b.order);
+  return { title, characters: characters.filter(c => voiceLines.some(v => v.char === c.key)), lines: voiceLines };
+}
+
 const LocalAPI = (() => {
   let db = null;
-  async function openDB() { return new Promise((res, rej) => { const rq = indexedDB.open('studio_db_fix', 3); rq.onupgradeneeded = () => { const d = rq.result; const mk = (n, o) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, o); };
+  async function openDB() { return new Promise((res, rej) => { const rq = indexedDB.open('studio_db_fix', 4); rq.onupgradeneeded = () => { const d = rq.result; const mk = (n, o) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, o); };
       // v1 : données du projet (inchangées) — v2 : copie locale des vidéos (les liens Agnes expirent)
       mk('users', {keyPath:'id', autoIncrement:true}); mk('projects', {keyPath:'id', autoIncrement:true}); mk('shots', {keyPath:'id', autoIncrement:true}); mk('references', {keyPath:'id', autoIncrement:true}); mk('videos', {keyPath:'shotId'});
       // v3 : bibliothèque des projets rangés (ceux qui ne sont pas ouverts)
-      mk('library', {keyPath:'uid'}); }; rq.onsuccess = () => { db = rq.result; res(db); }; rq.onerror = rej; }); }
+      mk('library', {keyPath:'uid'});
+      // v4 : fichiers des voix (générées ou déposées), clé « uid du projet|M01|a »
+      mk('voices', {keyPath:'key'}); }; rq.onsuccess = () => { db = rq.result; res(db); }; rq.onerror = rej; }); }
   const rq2p = r => new Promise((res, rej) => { r.onsuccess=()=>res(r.result); r.onerror=rej; });
   async function store(n, m) { const d=await openDB(); return d.transaction(n,m||'readonly').objectStore(n); }
   async function getAll(n) { const s=await store(n); return rq2p(s.getAll()); }
@@ -894,6 +1000,11 @@ const LocalAPI = (() => {
     async libraryGet(uid) { const s=await store('library'); return rq2p(s.get(uid)); },
     async librarySave(entry) { const s=await store('library','readwrite'); return rq2p(s.put(entry)); },
     async libraryDelete(uid) { const s=await store('library','readwrite'); return rq2p(s.delete(uid)); },
+    // Voix : { key, uid, lineId, ver, blob, mime, duration, source, label, textUsed, fileName }
+    async voiceSave(rec) { const s=await store('voices','readwrite'); return rq2p(s.put(rec)); },
+    async voiceGet(key) { const s=await store('voices'); return rq2p(s.get(key)); },
+    async voiceDelete(key) { const s=await store('voices','readwrite'); return rq2p(s.delete(key)); },
+    async voicesOf(uid) { return (await getAll('voices')).filter(v => v.uid === uid); },
     
     // --- APPELS API AVEC POOL ---
     async agnesCall(path, payload, timeout=60) {
@@ -1005,6 +1116,7 @@ function switchTab(name) {
   if(name==='genvid') { renderIndividualVideos(); renderVidGrid(); }
   if(name==='analyze') loadCustomReferences();
   if(name==='project') renderProjectList();
+  if(name==='genvoice') refreshVoiceIndex().then(renderVoices);
 }
 
 // --- RENDER STORYBOARD ---
@@ -1045,6 +1157,7 @@ function renderShots() {
           <textarea oninput="updateShotField(${s.id}, 'anim_prompt', this.value)" style="border-color:var(--orange);">${esc(s.anim_prompt||'')}</textarea>
         </div>
       </div>
+      ${voiceBlockFor(s)}
       <div class="shot-actions">
         <button class="btn-mini" onclick="moveShot(${s.id}, -1)" ${isFirst ? 'disabled' : ''} title="Monter">⬆️</button>
         <button class="btn-mini" onclick="moveShot(${s.id}, 1)" ${isLast ? 'disabled' : ''} title="Descendre">⬇️</button>
@@ -1352,6 +1465,21 @@ $('mdInput').onchange = async (e) => {
   const text = await file.text();
   TEMP_SHOTS = []; TEMP_FLOW = null;
 
+  if (isVoiceMd(text) && !isScenarioMd(text)) {
+    TEMP_KIND = 'voice';
+    TEMP_FLOW = parseVoiceMd(text);
+    const v = TEMP_FLOW, tot = v.lines.reduce((a, l) => a + (l.target || 0), 0);
+    const unknownPlans = [...new Set(v.lines.map(l => l.plan))].filter(pl => pl && !SHOTS.some(s => sameIdent(s.ident, pl)));
+    $('mdStatus').textContent = `Script des voix : ${v.characters.length} personnages · ${v.lines.length} répliques · ${fmtSec(tot)} visées`
+      + (unknownPlans.length ? ` · plans absents du storyboard : ${unknownPlans.join(', ')}` : '');
+    $('mdStatus').className = 'status ' + (unknownPlans.length ? 'err' : 'ok');
+    $('mdShotsPreview').innerHTML = v.characters.map(c => `<div class="step"><b>${esc(c.name)}</b> · ${c.own ? '🎤 ma voix' : 'voix générée'} · ${v.lines.filter(l => l.char === c.key).map(l => l.id).join(', ')}</div>`).join('');
+    $('confirmImportBtn').textContent = '✓ Importer dans l\'onglet Voix';
+    $('confirmImportBtn').disabled = false;
+    $('mdPreview').classList.remove('hidden');
+    return;
+  }
+
   if (isFlowMd(text) && !isScenarioMd(text)) {
     TEMP_KIND = 'flow';
     TEMP_FLOW = parseFlowMd(text);
@@ -1417,6 +1545,14 @@ async function applyFlowClips(flow) {
 }
 
 $('confirmImportBtn').onclick = async () => {
+  if (TEMP_KIND === 'voice') {
+    if (!TEMP_FLOW) return;
+    const n = TEMP_FLOW.lines.length;
+    await importVoiceScript(TEMP_FLOW); TEMP_FLOW = null;
+    $('mdPreview').classList.add('hidden'); $('mdInput').value = '';
+    switchTab('genvoice');
+    return toast(`${n} répliques importées dans l'onglet Voix`, 'ok');
+  }
   if (TEMP_KIND === 'flow') {
     if (!TEMP_FLOW) return;
     const n = await applyFlowClips(TEMP_FLOW);
@@ -1565,7 +1701,7 @@ const slug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').repla
 const oneLine = s => String(s || '').replace(/\s*\n+\s*/g, ' ').trim();
 
 function extFrom(mime, url, fallback) {
-  const m = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }[(mime || '').split(';')[0]];
+  const m = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/webm': 'weba', 'audio/flac': 'flac' }[(mime || '').split(';')[0]];
   if (m) return m;
   const u = String(url || '').split('?')[0].match(/\.([a-z0-9]{2,4})$/i);
   return u ? u[1].toLowerCase() : fallback;
@@ -1642,15 +1778,35 @@ function storyboardToMd() {
 
 // mode 'all'    : projet complet (images, vidéos, montage.txt, storyboard.md, projet.json)
 // mode 'videos' : uniquement les clips, numérotés dans l'ordre du storyboard
+// mode 'voices' : uniquement les voix, nommées comme dans le script (M01-a.mp3, Claire_prise-complete.m4a)
+
+// Fichiers audio des voix du projet ouvert → [{ name, data }] + noms par réplique
+async function collectVoiceFiles(folder) {
+  const vd = voiceData(), out = [], names = new Map();
+  if (!vd || !PROJECT || !PROJECT.uid) return { out, names };
+  for (const r of await LocalAPI.voicesOf(PROJECT.uid)) {
+    const ext = extFrom(r.mime, r.fileName || '', 'mp3');
+    let n;
+    if (r.lineId.startsWith('#')) { const ch = vd.characters.find(c => '#' + c.key === r.lineId); n = `${slug(ch ? ch.name : r.lineId.slice(1))}_prise-complete.${ext}`; }
+    else n = `${r.lineId}-${r.ver}.${ext}`;
+    out.push({ name: folder + n, data: new Uint8Array(await r.blob.arrayBuffer()) });
+    if (!names.has(r.lineId)) names.set(r.lineId, []);
+    names.get(r.lineId).push({ ver: r.ver, file: n });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return { out, names };
+}
+
 async function exportZip(mode = 'all') {
-  if (!SHOTS.length) return toast('Storyboard vide : rien à exporter', 'warn');
-  const onlyVideos = mode === 'videos';
+  const onlyVideos = mode === 'videos', onlyVoices = mode === 'voices';
+  if (!SHOTS.length && !onlyVoices) return toast('Storyboard vide : rien à exporter', 'warn');
   const withVideo = SHOTS.filter(s => s.video_url);
   if (onlyVideos && !withVideo.length) return toast('Aucune vidéo générée pour le moment', 'warn');
+  if (onlyVoices && !(PROJECT && PROJECT.uid && (await LocalAPI.voicesOf(PROJECT.uid)).length)) return toast('Aucune voix générée ou déposée pour le moment', 'warn');
 
-  const btns = [$('exportZipBtn'), $('exportVideosBtn')], st = $('exportStatus');
+  const btns = [$('exportZipBtn'), $('exportVideosBtn'), $('exportVoicesBtn')], st = $('exportStatus');
   const projName = slug($('exportZipName').value) || slug(PROJECT && PROJECT.name) || 'studio-films';
-  const base = onlyVideos ? projName + '_videos' : projName;
+  const base = onlyVideos ? projName + '_videos' : onlyVoices ? projName + '_voix' : projName;
   const setSt = (html, cls = '') => { st.classList.remove('hidden'); st.className = 'status ' + cls; st.innerHTML = html; };
   btns.forEach(b => b.disabled = true);
   const files = [], failed = [], vidFailed = [], via = {}, missingVid = new Set(), enc = new TextEncoder();
@@ -1658,7 +1814,7 @@ async function exportZip(mode = 'all') {
   const vidName = new Map();
   try {
     let i = 0;
-    for (const s of SHOTS) {
+    for (const s of (onlyVoices ? [] : SHOTS)) {
       i++;
       const prefix = `${pad(i)}_${slug(s.ident) || 'P' + i}`;
       if (!onlyVideos) {
@@ -1688,13 +1844,29 @@ async function exportZip(mode = 'all') {
       }
     }
 
+    // Voix : dossier voix/ dans le projet complet, racine du ZIP pour « Voix seulement »
+    let voiceNames = new Map(), nbVoices = 0;
     if (!onlyVideos) {
-      // Feuille de montage : ordre, durées et voix off pour caler le montage
+      setSt('⏳ Voix…');
+      const v = await collectVoiceFiles(onlyVoices ? `${base}/` : `${base}/voix/`);
+      files.push(...v.out); voiceNames = v.names; nbVoices = v.out.length;
+    }
+
+    if (!onlyVideos && !onlyVoices) {
+      // Feuille de montage : ordre, durées, et pour chaque plan ses répliques avec leur fichier
+      const vd = voiceData();
+      const voiceLinesFor = s => !vd ? '' : vd.lines.filter(l => sameIdent(l.plan, s.ident)).map(l => {
+        const ch = vd.characters.find(c => c.key === l.char) || {};
+        const files = voiceNames.get(l.id) || [];
+        const pick = files.find(f => f.ver === l.pick) || files[0];
+        return `\n    ${l.id} ${ch.name || ''} : « ${oneLine(l.text.replace(/\[[^\]]+\]/g, ' ').replace(/\s+/g, ' '))} » → ${pick ? 'voix/' + pick.file + (files.length > 1 ? ' (★ choisie, ' + files.length + ' versions)' : '') : 'pas encore de voix'}`;
+      }).join('');
       let t = 0;
       const montage = SHOTS.map((s, k) => {
         const dur = parseFloat(s.duration) || 5;
         const v = missingVid.has(s.id) ? 'à télécharger à la main (voir A_TELECHARGER_A_LA_MAIN.txt)' : vidName.has(s.id) ? 'videos/' + vidName.get(s.id) : '(pas encore générée)';
-        const line = `${pad(k + 1)}  [${t.toFixed(1)}s → ${(t + dur).toFixed(1)}s]  ${oneLine(s.ident)} - ${oneLine(s.title)}\n    Vidéo : ${v}\n    Voix off : ${oneLine(s.script) || '—'}`;
+        const vl = voiceLinesFor(s);
+        const line = `${pad(k + 1)}  [${t.toFixed(1)}s → ${(t + dur).toFixed(1)}s]  ${oneLine(s.ident)} - ${oneLine(s.title)}\n    Vidéo : ${v}` + (vl ? `\n    Voix :${vl}` : `\n    Voix off : ${oneLine(s.script) || '—'}`);
         t += dur; return line;
       }).join('\n\n');
       files.push({ name: `${base}/montage.txt`, data: enc.encode(`${oneLine(PROJECT && PROJECT.name) || base} — durée totale ≈ ${t.toFixed(1)} s\n\n${montage}\n`) });
@@ -1710,7 +1882,7 @@ async function exportZip(mode = 'all') {
       + vidFailed.map(v => `• <a href="${esc(v.url)}" target="_blank" rel="noopener" style="color:inherit;font-weight:700">${esc(v.label)}</a> — ${esc(v.why)}`).join('<br>')
       + `<br>Si le lien affiche une erreur, il a expiré : régénérez la vidéo, elle sera alors gardée en copie locale.</div>` : '';
 
-    if (!files.length) { setSt(`❌ Aucune vidéo n'a pu être récupérée.${manual}`, 'err'); return; }
+    if (!files.length) { setSt(`❌ ${onlyVoices ? 'Aucune voix à exporter.' : "Aucune vidéo n'a pu être récupérée."}${manual}`, 'err'); return; }
     const total = files.reduce((a, f) => a + f.data.length, 0);
     if (total > 3.9e9) throw new Error('Projet trop lourd pour un ZIP (> 4 Go)');
     setSt('⏳ Création du ZIP…');
@@ -1718,7 +1890,7 @@ async function exportZip(mode = 'all') {
     const mb = (total / 1048576).toFixed(1);
     const nbVid = withVideo.length - vidFailed.length;
     const viaTxt = Object.keys(via).length ? ' — ' + Object.entries(via).map(([k, n]) => `${n} via ${k}`).join(', ') : '';
-    const what = onlyVideos ? `${nbVid} vidéo(s)` : `projet complet, ${nbVid}/${withVideo.length} vidéo(s)`;
+    const what = onlyVideos ? `${nbVid} vidéo(s)` : onlyVoices ? `${nbVoices} fichier(s) de voix` : `projet complet, ${nbVid}/${withVideo.length} vidéo(s), ${nbVoices} voix`;
     if (failed.length) setSt(`⚠️ ZIP téléchargé (${mb} Mo, ${what}${viaTxt}) mais ${failed.length} fichier(s) manquant(s).${manual}`, 'err');
     else setSt(`✅ ZIP téléchargé (${mb} Mo, ${what}${viaTxt}).`, 'ok');
   } catch (e) {
@@ -2024,6 +2196,420 @@ async function generateAllVideosBatch() {
   renderVidGrid();
 }
 
+
+// =====================================================================
+// VOIX PAR PERSONNAGE
+// PROJECT.voice = { title, characters:[{key,name,age,voiceDesc,jeu,own,tts:{provider,voice}}], lines:[{id,char,plan,text,target,jeu,order,pick}] }
+// Les fichiers audio sont dans la base locale (magasin « voices »), clé « uid|M01|a ».
+// =====================================================================
+const VOICE_PROVIDERS = {
+  own:          { label: '🎤 Ma voix (je dépose mes prises)' },
+  fishaudio:    { label: 'Fish Audio — ta clé, joue les [indications]' },
+  elevenlabs:   { label: 'ElevenLabs v3 — joue les indications [shocked]…' },
+  openai:       { label: 'OpenAI — suit les consignes de jeu' },
+  'aws-polly':  { label: 'Amazon Polly — simple, sans jeu' }
+};
+// Listes de secours si Puter ne donne pas la liste des voix
+const VOICE_FALLBACK = {
+  elevenlabs: [['pNInz6obpgDQGcFmaJgB','Adam (homme)'],['ErXwobaYiN019PkySvjV','Antoni (homme, jeune)'],['VR6AewLTigWG4xSOukaG','Arnold (homme)'],['TxGEqnHWrfWFTfGW9XTX','Josh (homme, jeune)'],['yoZ06aMxZJJ28mfd3POQ','Sam (homme)'],['2EiwWnXFnvU5JabPnv8n','Clyde (homme, âgé)'],['21m00Tcm4TlvDq8ikWAM','Rachel (femme)']].map(([id, name]) => ({ id, name, male: /homme/.test(name) })),
+  openai: ['onyx','ash','echo','ballad','fable','verse','sage','alloy','coral','nova','shimmer'].map(id => ({ id, name: id })),
+  'aws-polly': [['Remi|neural','Rémi (homme)'],['Lea|neural','Léa (femme)'],['Mathieu|standard','Mathieu (homme, standard)'],['Celine|standard','Céline (femme, standard)']].map(([id, name]) => ({ id, name, male: /homme/.test(name) }))
+};
+const VOICE_LIST_CACHE = {};
+let VOICE_INDEX = new Map(); // lineId (ou « #perso ») → [{ver, duration, source, label, stale, key}]
+
+const voiceData = () => (PROJECT && PROJECT.voice) || null;
+const vKey = (lineId, ver) => `${PROJECT && PROJECT.uid}|${lineId}|${ver}`;
+const fmtSec = d => d ? d.toFixed(1).replace('.', ',') + ' s' : '';
+
+
+// --- FISH AUDIO ---
+// Fish refuse les appels directs d'une page web (CORS). Ordre d'essai :
+//   1. appel direct (au cas où Fish l'autoriserait un jour)
+//   2. puter.net.fetch : contourne CORS, chiffré de bout en bout (Puter ne lit pas la clé)
+//   3. relais local de Voix Off Studio / Narra (http://localhost:5174/api/tts), s'il est lancé
+const fishCfg = () => ({ key: ($('fishKey').value || '').trim(), model: ($('fishModel').value || '').trim() || 's2.1-pro-free',
+  relay: (($('fishRelay').value || '').trim() || 'http://localhost:5174').replace(/\/$/, '') });
+async function fishRequest(path, { method = 'GET', body } = {}) {
+  const c = fishCfg();
+  if (!c.key) throw new Error('Clé API Fish Audio manquante (onglet Voix, en haut)');
+  const headers = { Authorization: 'Bearer ' + c.key };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (path.startsWith('/v1/tts')) headers.model = c.model;
+  const url = 'https://api.fish.audio' + path, init = { method, headers, body: body && JSON.stringify(body) };
+  const check = async r => {
+    if (r.status >= 400 || r.ok === false) { let t = ''; try { t = (await r.text()).slice(0, 220); } catch (e) {} const hint = { 401: ' — clé API refusée', 402: ' — crédit insuffisant (le modèle gratuit est s2.1-pro-free)', 429: ' — trop de demandes, réessayez dans un moment' }[r.status] || ''; const e = new Error(`Fish Audio ${r.status}${hint} : ${t}`); e.http = true; throw e; }
+    return r;
+  };
+  const errors = [];
+  try { return await check(await fetch(url, init)); } catch (e) { if (e.http) throw e; errors.push('appel direct bloqué'); }
+  if (window.puter && puter.net && typeof puter.net.fetch === 'function') {
+    try { return await check(await puter.net.fetch(url, init)); } catch (e) { if (e.http) throw e; errors.push('Puter : ' + e.message); }
+  }
+  if (path.startsWith('/v1/tts')) {
+    try { return await check(await fetch(c.relay + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fish-Key': c.key }, body: JSON.stringify({ ...body, model: c.model }) })); }
+    catch (e) { if (e.http) throw e; errors.push('relais local injoignable'); }
+  }
+  throw new Error('Fish Audio injoignable (' + errors.join(' · ') + ')');
+}
+async function fishTts(text, referenceId) {
+  const r = await fishRequest('/v1/tts', { method: 'POST', body: { text, reference_id: referenceId, format: 'mp3', latency: 'normal' } });
+  let blob = typeof r.blob === 'function' ? await r.blob() : new Blob([await r.arrayBuffer()]);
+  if (!blob.size) throw new Error('Fish Audio : son vide');
+  if (/json|text/.test(blob.type)) throw new Error('Fish Audio : ' + (await blob.text()).slice(0, 200));
+  if (!blob.type) blob = new Blob([blob], { type: 'audio/mpeg' });
+  return blob;
+}
+// Voix de la bibliothèque Fish : query vide = tes voix (clones…), sinon recherche publique en français
+async function fishVoices(query) {
+  const p = new URLSearchParams({ page_size: '30', sort_by: 'score' });
+  if (query) { p.set('title', query); p.set('language', 'fr'); } else p.set('self', 'true');
+  let j = await (await fishRequest('/model?' + p)).json();
+  if (query && !(j.items || []).length) { p.delete('language'); j = await (await fishRequest('/model?' + p)).json(); } // rien en français → toutes langues (S2 parle français avec n'importe quelle voix)
+  return (j.items || []).map(m => ({ id: m._id || m.id, name: `${m.title || m._id}${m.languages && m.languages.length ? ' (' + m.languages.join(', ') + ')' : ''}${m.author && m.author.nickname ? ' · ' + m.author.nickname : ''}` })).filter(v => v.id);
+}
+window.fishSearch = async (key, input) => {
+  const ch = voiceData().characters.find(c => c.key === key);
+  const q = input ? input.value.trim() : '';
+  const id = (q.match(/[0-9a-f]{32}/i) || [])[0]; // ID ou lien fish.audio/m/<id> collé
+  if (id) { ch.tts.voice = id; ch.tts.voiceName = 'Voix ' + id.slice(0, 8) + '… (collée)'; await LocalAPI.saveProject(PROJECT); renderVoices(); return toast(`Voix de ${ch.name} enregistrée`, 'ok'); }
+  try {
+    const list = await fishVoices(q);
+    if (!list.length) return toast(q ? `Aucune voix Fish pour « ${q} »` : 'Aucune voix sur ton compte Fish', 'warn');
+    const sel = [...$('voiceCast').querySelectorAll('select[data-voices]')].find(s => s.getAttribute('onchange').includes(`'${key}'`));
+    sel.innerHTML = `<option value="">— ${list.length} voix trouvée(s) : choisir —</option>` + list.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+    sel.focus();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+async function voicesFor(provider) {
+  if (provider === 'fishaudio') {
+    if (!VOICE_LIST_CACHE.fishaudio) { try { VOICE_LIST_CACHE.fishaudio = await fishVoices(''); } catch (e) { VOICE_LIST_CACHE.fishaudio = []; } }
+    return VOICE_LIST_CACHE.fishaudio;
+  }
+  if (VOICE_LIST_CACHE[provider]) return VOICE_LIST_CACHE[provider];
+  let list = [];
+  try {
+    if (window.puter && puter.ai && puter.ai.txt2speech && puter.ai.txt2speech.listVoices && provider !== 'aws-polly') {
+      const raw = await puter.ai.txt2speech.listVoices({ provider });
+      list = (raw || []).map(v => {
+        const lab = v.labels || {};
+        const gender = (lab.gender || v.gender || '').toLowerCase();
+        const extra = [gender === 'male' ? 'homme' : gender === 'female' ? 'femme' : '', lab.age || '', lab.accent || '', lab.description || lab.descriptive || ''].filter(Boolean).join(', ');
+        return { id: v.id || v.voice_id || v.name, name: (v.name || v.id) + (extra ? ` (${extra})` : ''), male: gender === 'male', old: /old|senior|elder/i.test(lab.age || '') };
+      }).filter(v => v.id);
+    }
+  } catch (e) { console.warn('Liste des voix', provider, e); }
+  if (!list.length) list = VOICE_FALLBACK[provider] || [];
+  VOICE_LIST_CACHE[provider] = list;
+  return list;
+}
+
+// Une voix différente par personnage, d'office (on la change ensuite en un clic)
+async function assignDefaultVoices() {
+  const vd = voiceData(); if (!vd) return;
+  const used = new Set(vd.characters.filter(c => c.tts && c.tts.voice).map(c => c.tts.provider + ':' + c.tts.voice));
+  let changed = false;
+  // Tranche d'âge du personnage (« environ 70 ans ») et de la voix (libellés Puter : young / middle aged / old)
+  const ageOf = c => parseInt((String(c.age).match(/\d+/) || [])[0], 10) || 0;
+  const bucket = n => n >= 60 ? 'old' : n >= 35 ? 'middle' : n ? 'young' : '';
+  const vBucket = v => v.old ? 'old' : /middle/i.test(v.name) ? 'middle' : /young|jeune/i.test(v.name) ? 'young' : '';
+  // Du plus âgé au plus jeune : le témoin (70 ans) choisit avant le patron (60 ans)
+  for (const c of [...vd.characters].sort((a, b) => ageOf(b) - ageOf(a))) {
+    if (!c.tts) c.tts = { provider: c.own ? 'own' : 'fishaudio' };
+    // Fish : pas de choix automatique (tes voix à toi sont la tienne) → on cherche dans la bibliothèque
+    if (c.tts.provider === 'own' || c.tts.provider === 'fishaudio' || c.tts.voice) continue;
+    const list = await voicesFor(c.tts.provider);
+    const want = bucket(ageOf(c));
+    const free = v => !used.has(c.tts.provider + ':' + v.id);
+    const pick = list.find(v => v.male && free(v) && want && vBucket(v) === want)
+              || list.find(v => v.male && free(v) && want === 'old' && vBucket(v) === 'middle')
+              || list.find(v => v.male && free(v) && !(want !== 'young' && vBucket(v) === 'young'))
+              || list.find(v => v.male && free(v))
+              || list.find(free) || list[0];
+    if (pick) { c.tts.voice = pick.id; c.tts.voiceName = pick.name; used.add(c.tts.provider + ':' + pick.id); changed = true; }
+  }
+  if (changed) await LocalAPI.saveProject(PROJECT);
+}
+
+async function refreshVoiceIndex() {
+  VOICE_INDEX = new Map();
+  const vd = voiceData();
+  if (!PROJECT || !PROJECT.uid) return;
+  const recs = await LocalAPI.voicesOf(PROJECT.uid).catch(() => []);
+  for (const r of recs) {
+    const line = vd && vd.lines.find(l => l.id === r.lineId);
+    const meta = { ver: r.ver, duration: r.duration, source: r.source, label: r.label, key: r.key, fileName: r.fileName, mime: r.mime,
+      stale: !!(line && r.source === 'tts' && r.textUsed && r.textUsed !== line.text) };
+    if (!VOICE_INDEX.has(r.lineId)) VOICE_INDEX.set(r.lineId, []);
+    VOICE_INDEX.get(r.lineId).push(meta);
+  }
+  for (const arr of VOICE_INDEX.values()) arr.sort((a, b) => a.ver.localeCompare(b.ver));
+}
+const takesOf = id => VOICE_INDEX.get(id) || [];
+const pickedTake = line => { const t = takesOf(line.id); return t.find(x => x.ver === line.pick) || t[0] || null; };
+
+async function importVoiceScript(parsed) {
+  await ensureProjectUid();
+  const old = voiceData() || { characters: [], lines: [] };
+  const characters = parsed.characters.map(c => {
+    const o = old.characters.find(x => x.key === c.key);
+    return { ...c, own: o ? o.own : c.own, tts: o && o.tts ? o.tts : { provider: c.own ? 'own' : 'fishaudio' } };
+  });
+  const lines = parsed.lines.map(l => { const o = old.lines.find(x => x.id === l.id); return { ...l, pick: o && o.pick }; });
+  PROJECT.voice = { title: parsed.title, characters, lines, importedAt: Date.now() };
+  await LocalAPI.saveProject(PROJECT);
+  await assignDefaultVoices();
+  await refreshVoiceIndex();
+}
+
+// --- Génération (Puter) ---
+async function ensurePuter() {
+  if (!window.puter) throw new Error('Puter.js non chargé');
+  if (!IS_PUTER_CONNECTED) { await puter.auth.signIn(); await checkPuter(); }
+  if (!IS_PUTER_CONNECTED) throw new Error('Connexion Puter nécessaire');
+}
+async function audioToBlob(a) {
+  if (a instanceof Blob) return a;
+  const src = a && (a.src || a.currentSrc);
+  if (!src) throw new Error('aucun son reçu');
+  try { const b = await (await fetch(src)).blob(); if (b.size) return b; } catch (e) {}
+  if (window.puter && puter.net && puter.net.fetch) { const b = await (await puter.net.fetch(src)).blob(); if (b.size) return b; }
+  throw new Error('son reçu mais illisible');
+}
+function blobDuration(blob) {
+  return new Promise(res => {
+    const a = new Audio(), u = URL.createObjectURL(blob); let done = false;
+    const end = d => { if (done) return; done = true; URL.revokeObjectURL(u); res(isFinite(d) ? d : 0); };
+    a.preload = 'metadata'; a.onloadedmetadata = () => end(a.duration); a.onerror = () => end(0); a.src = u; setTimeout(() => end(0), 8000);
+  });
+}
+// Les indications [shocked]… sont jouées par ElevenLabs v3, données comme consignes à OpenAI, retirées pour Polly
+function ttsRequest(line, ch, tts) {
+  const tags = [...line.text.matchAll(/\[([^\]]+)\]/g)].map(m => m[1].trim());
+  const plain = line.text.replace(/\[[^\]]+\]/g, ' ').replace(/[«»]/g, '').replace(/\s+/g, ' ').trim();
+  if (tts.provider === 'elevenlabs') {
+    const v3 = line.text.replace(/[«»]/g, '').replace(/\[petit temps\]/gi, '[short pause]').replace(/\[long temps\]/gi, '[long pause]').trim();
+    return { text: v3, opts: { provider: 'elevenlabs', voice: tts.voice, model: 'eleven_v3' } };
+  }
+  if (tts.provider === 'openai') {
+    const instructions = ['Parle en français.', `Personnage : ${ch.name}${ch.age ? ', ' + ch.age : ''}.`, ch.voiceDesc && `Voix : ${ch.voiceDesc}`,
+      ch.jeu && `Caractère : ${ch.jeu}`, line.jeu && `Jeu de cette réplique : ${line.jeu}`, tags.length && `Ton : ${tags.join(', ')}.`].filter(Boolean).join(' ');
+    return { text: plain, opts: { provider: 'openai', voice: tts.voice || 'onyx', model: 'gpt-4o-mini-tts', instructions } };
+  }
+  const [voice, engine] = String(tts.voice || 'Remi|neural').split('|');
+  return { text: plain, opts: { provider: 'aws-polly', voice, engine: engine || 'neural', language: 'fr-FR' } };
+}
+async function ttsBlob(line, ch) {
+  const tts = ch.tts || {};
+  if (tts.provider === 'own') throw new Error(`${ch.name} : « Ma voix » — déposez le fichier, ou choisissez une voix générée`);
+  if (tts.provider === 'fishaudio') {
+    if (!tts.voice) throw new Error(`${ch.name} : choisissez une voix Fish (recherche sous son nom)`);
+    // Fish S2 joue les indications entre crochets : on les garde (en anglais)
+    const text = line.text.replace(/[«»]/g, '').replace(/\[petit temps\]/gi, '[short pause]').replace(/\[long temps\]/gi, '[long pause]').trim();
+    return await fishTts(text, tts.voice);
+  }
+  await ensurePuter();
+  const { text, opts } = ttsRequest(line, ch, tts);
+  return await audioToBlob(await puter.ai.txt2speech(text, opts));
+}
+const nextVer = id => { const used = new Set(takesOf(id).map(t => t.ver)); for (const c of 'abcdefghijklmnopqrstuvwxyz') if (!used.has(c)) return c; return 'z'; };
+const ttsLabel = ch => `${(VOICE_PROVIDERS[ch.tts.provider] || {}).label?.split(' —')[0] || ch.tts.provider} · ${ch.tts.voiceName || ch.tts.voice || ''}`;
+
+async function generateLineTakes(lineId, count = 2, onStep) {
+  const vd = voiceData(); const line = vd.lines.find(l => l.id === lineId); const ch = vd.characters.find(c => c.key === line.char);
+  for (let i = 0; i < count; i++) {
+    if (onStep) onStep(`${line.id} · version ${i + 1}/${count}…`);
+    const blob = await ttsBlob(line, ch);
+    const ver = nextVer(line.id);
+    await LocalAPI.voiceSave({ key: vKey(line.id, ver), uid: PROJECT.uid, lineId: line.id, ver, blob, mime: blob.type, duration: await blobDuration(blob),
+      source: 'tts', label: ttsLabel(ch), textUsed: line.text, createdAt: Date.now() });
+    await refreshVoiceIndex();
+  }
+  if (!line.pick) { line.pick = 'a'; await LocalAPI.saveProject(PROJECT); }
+}
+
+window.voiceGenLine = async (lineId, btn) => {
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try { await generateLineTakes(lineId, 2); renderVoices(); toast(`${lineId} : 2 versions`, 'ok'); }
+  catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.innerHTML = label; }
+};
+
+async function voiceGenerate(filterChar) {
+  const vd = voiceData(); if (!vd) return toast("Importez d'abord le script des voix", 'warn');
+  const queue = vd.lines.filter(l => (!filterChar || l.char === filterChar) && !takesOf(l.id).length
+    && (vd.characters.find(c => c.key === l.char) || {}).tts?.provider !== 'own');
+  if (!queue.length) return toast(filterChar ? 'Toutes ses répliques ont déjà une voix' : 'Aucune réplique à générer (les voix « Ma voix » se déposent)', 'warn');
+  // Fish : clé et voix vérifiées avant de lancer, pour un seul message clair au lieu d'une erreur par réplique
+  const chOf = l => vd.characters.find(c => c.key === l.char) || {};
+  const isFish = l => (chOf(l).tts || {}).provider === 'fishaudio';
+  if (queue.some(isFish) && !fishCfg().key) { $('fishKey').focus(); return toast('Collez votre clé API Fish Audio (en haut de l\'onglet Voix)', 'warn'); }
+  const noVoice = [...new Set(queue.filter(l => isFish(l) && !chOf(l).tts.voice).map(l => chOf(l).name))];
+  if (noVoice.length) queue.splice(0, queue.length, ...queue.filter(l => !(isFish(l) && !chOf(l).tts.voice)));
+  if (!queue.length) return toast(`Choisissez d'abord une voix Fish pour : ${noVoice.join(', ')}`, 'warn');
+  const box = $('voiceProgress'); box.innerHTML = '';
+  if (noVoice.length) { const w = document.createElement('div'); w.className = 'step'; w.textContent = `⏭️ Pas encore de voix choisie, répliques laissées de côté : ${noVoice.join(', ')}`; box.appendChild(w); }
+  const row = document.createElement('div'); row.className = 'step'; box.appendChild(row);
+  let ok = 0; const errors = [];
+  for (const [i, l] of queue.entries()) {
+    try { await generateLineTakes(l.id, 2, s => row.innerHTML = `<span class="spinner"></span> ${i + 1}/${queue.length} · ${esc(s)}`); ok++; }
+    catch (e) { errors.push(`${l.id} : ${e.message}`); if (/connexion|Puter|Clé API|injoignable|Fish Audio 40[123]/i.test(e.message)) break; }
+    renderVoices();
+  }
+  row.className = 'step ' + (errors.length ? 'error' : 'done');
+  row.innerHTML = `${errors.length ? '⚠️' : '✅'} ${ok}/${queue.length} réplique(s) générée(s), 2 versions chacune.` + (errors.length ? '<br>' + errors.map(esc).join('<br>') : '');
+  renderShots();
+}
+window.voiceGenerateChar = key => voiceGenerate(key);
+
+window.voiceTrial = async (key, btn) => {
+  const vd = voiceData(); const ch = vd.characters.find(c => c.key === key);
+  const line = vd.lines.find(l => l.char === key);
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try { const blob = await ttsBlob(line, ch); new Audio(URL.createObjectURL(blob)).play(); }
+  catch (e) { toast('Essai : ' + e.message, 'err'); }
+  btn.disabled = false; btn.innerHTML = label;
+};
+
+window.setCastProvider = async (key, provider) => {
+  const ch = voiceData().characters.find(c => c.key === key);
+  ch.own = provider === 'own'; ch.tts = { provider };
+  await LocalAPI.saveProject(PROJECT); await assignDefaultVoices(); renderVoices();
+};
+window.setCastVoice = async (key, sel) => {
+  const ch = voiceData().characters.find(c => c.key === key);
+  ch.tts.voice = sel.value; ch.tts.voiceName = sel.options[sel.selectedIndex].text;
+  await LocalAPI.saveProject(PROJECT);
+};
+
+let CURRENT_AUDIO = null;
+window.playVoiceKey = async key => {
+  const r = await LocalAPI.voiceGet(key); if (!r) return toast('Fichier introuvable', 'err');
+  if (CURRENT_AUDIO) CURRENT_AUDIO.pause();
+  CURRENT_AUDIO = new Audio(URL.createObjectURL(r.blob)); CURRENT_AUDIO.play();
+};
+window.playLine = id => { const vd = voiceData(); const line = vd && vd.lines.find(l => l.id === id); const t = line && pickedTake(line); if (!t) return toast(`${id} : pas encore de voix`, 'warn'); playVoiceKey(t.key); };
+window.pickTake = async (id, ver) => { const line = voiceData().lines.find(l => l.id === id); line.pick = ver; await LocalAPI.saveProject(PROJECT); renderVoices(); renderShots(); };
+window.deleteTake = async (id, ver) => {
+  if (!confirm(`Supprimer ${id}-${ver} ?`)) return;
+  await LocalAPI.voiceDelete(vKey(id, ver));
+  const line = voiceData().lines.find(l => l.id === id); if (line && line.pick === ver) line.pick = null;
+  await LocalAPI.saveProject(PROJECT); await refreshVoiceIndex(); renderVoices(); renderShots();
+};
+
+// --- Fichiers déposés (rangés d'après leur nom) ---
+async function storeAudioFile(file, lineId, ver) {
+  const duration = await blobDuration(file);
+  await LocalAPI.voiceSave({ key: vKey(lineId, ver), uid: PROJECT.uid, lineId, ver, blob: file, mime: file.type, duration,
+    source: 'fichier', label: 'Fichier : ' + file.name, fileName: file.name, createdAt: Date.now() });
+}
+async function dropAudioFiles(files, forcedLine) {
+  const vd = voiceData(); if (!vd) return toast("Importez d'abord le script des voix", 'warn');
+  await ensureProjectUid();
+  const placed = [], unknown = [];
+  for (const f of files) {
+    if (!/^audio\//.test(f.type) && !/\.(mp3|wav|m4a|aac|ogg|webm|flac)$/i.test(f.name)) { unknown.push(f.name); continue; }
+    const base = f.name.replace(/\.[^.]+$/, '');
+    const m = base.match(/^([A-Z]\d{2,3})(?:[-_ ]?([a-z]))?(?![a-z0-9])/i);
+    const line = forcedLine ? vd.lines.find(l => l.id === forcedLine) : (m && vd.lines.find(l => l.id === m[1].toUpperCase()));
+    if (line) {
+      const ver = (!forcedLine && m && m[2]) ? m[2].toLowerCase() : nextVer(line.id);
+      await storeAudioFile(f, line.id, ver); await refreshVoiceIndex();
+      if (!line.pick) line.pick = ver;
+      placed.push(`${f.name} → ${line.id}-${ver}`); continue;
+    }
+    const ch = vd.characters.find(c => voiceKey(base).includes(c.key.split('_').pop()) || voiceKey(base).includes(c.key));
+    if (ch) { await storeAudioFile(f, '#' + ch.key, 'prise'); await refreshVoiceIndex(); placed.push(`${f.name} → prise complète de ${ch.name}`); continue; }
+    unknown.push(f.name);
+  }
+  await LocalAPI.saveProject(PROJECT);
+  renderVoices(); renderShots();
+  toast(`${placed.length} fichier(s) rangé(s)` + (unknown.length ? ` · non reconnus : ${unknown.join(', ')}` : ''), unknown.length ? 'warn' : 'ok');
+}
+const pickAudio = (multiple, cb) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.webm,.flac'; i.multiple = multiple; i.onchange = e => cb(Array.from(e.target.files)); i.click(); };
+window.voiceUploadLine = id => pickAudio(false, files => dropAudioFiles(files, id));
+window.voiceUploadTake = key => { const ch = voiceData().characters.find(c => c.key === key); pickAudio(false, async files => { if (!files[0]) return; await ensureProjectUid(); await storeAudioFile(files[0], '#' + key, 'prise'); await refreshVoiceIndex(); renderVoices(); toast(`Prise complète de ${ch.name} enregistrée`, 'ok'); }); };
+
+// --- Affichage ---
+function renderVoices() {
+  const vd = voiceData();
+  const sum = $('voiceSummary'), cast = $('voiceCast'); if (!cast) return;
+  if (!vd || !vd.lines.length) { sum.classList.add('hidden'); cast.innerHTML = '<div class="card"><p class="hint-line">Importez le script des voix (.md) ci-dessus : chaque personnage aura sa voix, chaque réplique ses versions.</p></div>'; return; }
+  const done = vd.lines.filter(l => takesOf(l.id).length).length;
+  const target = vd.lines.reduce((a, l) => a + (l.target || 0), 0);
+  const real = vd.lines.reduce((a, l) => a + ((pickedTake(l) || {}).duration || 0), 0);
+  sum.classList.remove('hidden'); sum.className = 'status ' + (done === vd.lines.length ? 'ok' : '');
+  sum.textContent = `${vd.title || 'Script des voix'} · ${vd.characters.length} personnages · ${done}/${vd.lines.length} répliques prêtes · ${fmtSec(target)} visées${real ? ' · ' + fmtSec(real) + ' réelles (versions ★)' : ''}`;
+  const tagged = t => esc(t).replace(/\[([^\]]+)\]/g, '<span class="vc-tag">[$1]</span>');
+  cast.innerHTML = vd.characters.map(ch => {
+    const lines = vd.lines.filter(l => l.char === ch.key);
+    const prov = (ch.tts && ch.tts.provider) || (ch.own ? 'own' : 'fishaudio');
+    const take = takesOf('#' + ch.key)[0];
+    const missing = lines.filter(l => !takesOf(l.id).length).length;
+    return `<div class="card">
+      <div class="vc-head"><b>${esc(ch.name)}</b><span>${esc([ch.note, ch.age, ch.voiceDesc].filter(Boolean).join(' · '))}</span></div>
+      <div class="vc-cast">
+        <select onchange="setCastProvider('${ch.key}', this.value)">${Object.entries(VOICE_PROVIDERS).map(([k, v]) => `<option value="${k}" ${k === prov ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+        ${prov === 'own'
+          ? `<button class="btn btn-cyan" onclick="voiceUploadTake('${ch.key}')">📎 ${take ? 'Remplacer' : 'Déposer'} ma prise complète</button>`
+          : `<select data-voices="${prov}" data-current="${esc(ch.tts.voice || '')}" onchange="setCastVoice('${ch.key}', this)"><option>${esc(ch.tts.voiceName || 'Chargement des voix…')}</option></select>`}
+        ${prov === 'own' ? (take ? `<span class="vc-take on"><button onclick="playVoiceKey('${take.key}')">▶ prise</button>${fmtSec(take.duration)}</span>` : '<span></span>')
+          : `<button class="btn btn-cyan" onclick="voiceTrial('${ch.key}', this)" title="Écouter sa première réplique avec cette voix">▶ Essai</button>`}
+        ${prov === 'own' ? '<span></span>' : `<button class="btn btn-gold" onclick="voiceGenerateChar('${ch.key}')" ${missing ? '' : 'disabled'}>${missing ? '🎙️ Générer ' + missing + ' réplique(s)' : '✓ Tout est fait'}</button>`}
+      </div>
+      ${prov === 'fishaudio' ? `<div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap">
+        <input type="text" style="flex:1;min-width:260px;min-height:36px;font:500 12px var(--sans)" placeholder="🔍 Chercher une voix Fish (ex. : old man, homme grave, narrateur) — ou coller son ID / son lien" onkeydown="if(event.key==='Enter') fishSearch('${ch.key}', this)">
+        <button class="btn btn-cyan" onclick="fishSearch('${ch.key}', this.previousElementSibling)">Chercher</button>
+        <button class="btn btn-cyan" onclick="fishSearch('${ch.key}', null)" title="Les voix de ton compte Fish (clones…)">Mes voix</button></div>` : ''}
+      ${ch.jeu ? `<div class="kf-hint" style="margin-top:.5rem"><b>Jeu :</b> ${esc(ch.jeu)}</div>` : ''}
+      ${lines.map(l => {
+        const takes = takesOf(l.id);
+        return `<div class="vc-line">
+          <span class="vc-id">${esc(l.id)}</span>
+          <div class="vc-text">${tagged(l.text)}<small>${esc(l.plan)} · visé ${fmtSec(l.target) || '—'}${l.jeu ? ' · ' + esc(l.jeu) : ''}</small></div>
+          <div class="vc-takes">
+            ${takes.map(t => `<span class="vc-take ${t.ver === (l.pick || takes[0].ver) ? 'on' : ''}" title="${esc(t.label || '')}">
+              <button onclick="playVoiceKey('${t.key}')">▶ ${esc(t.ver)}</button>${fmtSec(t.duration)}${t.stale ? ' <span class="vc-stale" title="Le texte a changé depuis la génération">⚠</span>' : ''}
+              <button onclick="pickTake('${l.id}','${t.ver}')" title="Garder cette version">★</button><button onclick="deleteTake('${l.id}','${t.ver}')" title="Supprimer">✕</button></span>`).join('')}
+            ${prov !== 'own' ? `<button class="btn-mini" onclick="voiceGenLine('${l.id}', this)">${takes.length ? '＋ 2 versions' : '🎙️ 2 versions'}</button>` : ''}
+            <button class="btn-mini" onclick="voiceUploadLine('${l.id}')" title="Déposer un fichier pour cette réplique">📎</button>
+          </div></div>`;
+      }).join('')}
+    </div>`;
+  }).join('');
+  // Remplit les listes de voix (asynchrone : Puter peut mettre un instant)
+  cast.querySelectorAll('select[data-voices]').forEach(async sel => {
+    const list = [...await voicesFor(sel.dataset.voices)], cur = sel.dataset.current;
+    const ch = vd.characters.find(c => c.tts && c.tts.voice === cur);
+    if (cur && !list.some(v => v.id === cur)) list.unshift({ id: cur, name: (ch && ch.tts.voiceName) || cur });
+    if (!cur) list.unshift({ id: '', name: sel.dataset.voices === 'fishaudio' ? '— Choisir une voix (cherchez ci-dessous) —' : '— Choisir —' });
+    sel.innerHTML = list.map(v => `<option value="${esc(v.id)}" ${v.id === cur ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
+  });
+}
+
+// Bloc « Voix » sous chaque plan du storyboard
+function voiceBlockFor(s) {
+  const vd = voiceData(); if (!vd || !s.ident) return '';
+  const lines = vd.lines.filter(l => sameIdent(l.plan, s.ident)); if (!lines.length) return '';
+  return `<div class="shot-voices"><div style="font:700 11px var(--mono);color:var(--ink2);text-transform:uppercase;margin-bottom:.2rem">🎙️ Voix</div>${lines.map(l => {
+    const ch = vd.characters.find(c => c.key === l.char) || {}; const t = pickedTake(l);
+    return `<div class="row-v">${t ? `<button class="btn-mini" onclick="playLine('${l.id}')">▶ ${fmtSec(t.duration)}</button>` : '<span class="btn-mini" style="opacity:.5">— à faire</span>'}
+      <span class="vc-id">${esc(l.id)}</span><b>${esc(ch.name || '')}</b> ${esc(l.text.replace(/\[[^\]]+\]/g, ' ').replace(/\s+/g, ' ').trim())}</div>`;
+  }).join('')}</div>`;
+}
+
+$('voiceMdInput').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  if (!isVoiceMd(text)) { e.target.value = ''; return toast("Ce fichier n'est pas un script de voix (tableau « N° | Plan | … » introuvable)", 'err'); }
+  const parsed = parseVoiceMd(text);
+  await importVoiceScript(parsed); e.target.value = '';
+  renderVoices(); renderShots();
+  toast(`${parsed.lines.length} répliques · ${parsed.characters.length} personnages importés`, 'ok');
+};
+$('voiceGenAllBtn').onclick = () => voiceGenerate(null);
+$('voiceDropBtn').onclick = () => pickAudio(true, files => dropAudioFiles(files));
+
 async function generateAllVoicesBatch() {
   if (!IS_PUTER_CONNECTED && $('voiceSelect').value !== 'browser') {
      return toast('Connectez-vous à Puter pour générer les voix.', 'err');
@@ -2062,9 +2648,9 @@ async function generateAllVoicesBatch() {
 
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 document.querySelectorAll('#genMode button').forEach(b => { b.addEventListener('click', () => { document.querySelectorAll('#genMode button').forEach(x => x.classList.remove('active')); b.classList.add('active'); GEN_MODE = b.dataset.genmode; }); });
-$('loginBtn').onclick = async () => { try { const u = await LocalAPI.login($('loginUser').value, $('loginPin').value); $('loginBox').classList.add('hidden'); $('main').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden'); PROJECT = await LocalAPI.getProject(); if(PROJECT) { $('projectName').value = PROJECT.name||''; $('projectPitch').value = PROJECT.pitch||''; if(PROJECT.global_style) { GLOBAL_STYLE_PROMPT = PROJECT.global_style; $('styleStatus').textContent = "Style actif : " + GLOBAL_STYLE_PROMPT; $('styleStatus').className = "status ok"; } } SHOTS = await LocalAPI.getShots(); await loadCustomReferences(); await renderProjectList(); toast('Bienvenue', 'ok'); } catch(e) { $('loginStatus').textContent = e.message; $('loginStatus').className='status err'; } };
+$('loginBtn').onclick = async () => { try { const u = await LocalAPI.login($('loginUser').value, $('loginPin').value); $('loginBox').classList.add('hidden'); $('main').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden'); PROJECT = await LocalAPI.getProject(); if(PROJECT) { $('projectName').value = PROJECT.name||''; $('projectPitch').value = PROJECT.pitch||''; if(PROJECT.global_style) { GLOBAL_STYLE_PROMPT = PROJECT.global_style; $('styleStatus').textContent = "Style actif : " + GLOBAL_STYLE_PROMPT; $('styleStatus').className = "status ok"; } } SHOTS = await LocalAPI.getShots(); await loadCustomReferences(); await refreshVoiceIndex(); await renderProjectList(); toast('Bienvenue', 'ok'); } catch(e) { $('loginStatus').textContent = e.message; $('loginStatus').className='status err'; } };
 $('logoutBtn').onclick = () => { localStorage.removeItem('sf_session'); location.reload(); };
-$('saveProjectBtn').onclick = async () => { await LocalAPI.saveProject({name:$('projectName').value, pitch:$('projectPitch').value, global_style: GLOBAL_STYLE_PROMPT, uid: PROJECT && PROJECT.uid}); renderProjectList(); toast('Projet sauvegardé', 'ok'); };
+$('saveProjectBtn').onclick = async () => { await LocalAPI.saveProject({...(PROJECT || {}), name:$('projectName').value, pitch:$('projectPitch').value, global_style: GLOBAL_STYLE_PROMPT, uid: PROJECT && PROJECT.uid}); renderProjectList(); toast('Projet sauvegardé', 'ok'); };
 
 // --- MES PROJETS (plusieurs projets) ---
 // L'espace de travail garde UN projet ouvert (comme avant : rien ne change pour le reste de l'app).
@@ -2104,7 +2690,8 @@ async function refreshWorkspaceUI() {
   $('analyzeResults').classList.add('hidden');
   $('exportZipName').value = '';
   SHOTS = await LocalAPI.getShots();
-  renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid();
+  await refreshVoiceIndex();
+  renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid(); renderVoices();
   await loadCustomReferences();
   await renderProjectList();
 }
@@ -2144,6 +2731,7 @@ window.finishProject = async (uid) => {
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `projet_${slug(name) || 'termine'}_TERMINE.json`);
     // 2. On libère la place prise par ses copies locales de vidéos
     for (const s of data.shots || []) if (s.id !== undefined) await LocalAPI.deleteVideoBlob(s.id).catch(() => {});
+    for (const v of await LocalAPI.voicesOf(uid).catch(() => [])) await LocalAPI.voiceDelete(v.key).catch(() => {});
     // 3. On le retire
     if (isOpen) {
       await LocalAPI.clearShots();
@@ -2226,7 +2814,8 @@ $('newProjConfirm').onclick = async () => {
     await LocalAPI.saveProject({ name, pitch: '', global_style: GLOBAL_STYLE_PROMPT, uid: newUid() });
     $('projectName').value = name; $('projectPitch').value = ''; $('exportZipName').value = '';
     SHOTS = [];
-    renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid();
+    await refreshVoiceIndex();
+    renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid(); renderVoices();
     await loadCustomReferences();
     $('newProjPanel').classList.add('hidden'); $('newProjName').value = '';
     await renderProjectList();
@@ -2261,10 +2850,11 @@ $('generateVideosBtn').onclick = generateAllVideosBatch;
 $('generateVoicesBtn').onclick = generateAllVoicesBatch;
 $('exportZipBtn').onclick = () => exportZip('all');
 $('exportVideosBtn').onclick = () => exportZip('videos');
+$('exportVoicesBtn').onclick = () => exportZip('voices');
 $('testVoiceBtn').onclick = testVoice;
 $('analyzeBtn').onclick = analyzeStoryboard;
 $('extractStyleBtn').onclick = extractStyle;
-['ghUser', 'ghRepo', 'ghToken', 'voiceSelect'].forEach(id => { const saved = localStorage.getItem('sf_' + id); if(saved !== null) $(id).value = saved; $(id).addEventListener('change', (e) => localStorage.setItem('sf_' + id, e.target.value)); });
+['ghUser', 'ghRepo', 'ghToken', 'voiceSelect', 'fishKey', 'fishModel', 'fishRelay'].forEach(id => { const saved = localStorage.getItem('sf_' + id); if(saved !== null) $(id).value = saved; $(id).addEventListener('change', (e) => localStorage.setItem('sf_' + id, e.target.value)); });
 async function init() { 
   const savedKeys = JSON.parse(localStorage.getItem('sf_api_keys') || '[]'); 
   if (savedKeys.length) { 
@@ -2296,6 +2886,7 @@ async function init() {
       } 
       SHOTS = await LocalAPI.getShots(); 
       await loadCustomReferences(); 
+      await refreshVoiceIndex(); 
       await renderProjectList(); 
     } catch(e) { 
       console.warn(e); 
