@@ -134,6 +134,12 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
 
   <section id="tab-project">
     <div class="card">
+      <div class="card-head"><b>📁 Mes projets</b> — <span id="projCount">0</span> en cours</div>
+      <div id="projList"></div>
+      <p class="kf-hint" style="margin-top:.6rem">Ouvrir un projet range celui qui est ouvert (rien n'est perdu). <b>✓ Terminé</b> retire le projet de la liste, après avoir téléchargé une sauvegarde .json réimportable.</p>
+    </div>
+
+    <div class="card">
       <div class="card-head"><b>Projet & Sauvegarde</b></div>
       <label class="lab">Nom</label>
       <input type="text" id="projectName" placeholder="Ex: ET-SI Épisode 4">
@@ -152,8 +158,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
         <label style="display:flex;gap:.6rem;align-items:center;margin-top:.8rem;font:500 13px var(--sans);cursor:pointer">
           <input type="checkbox" id="newProjKeepStyle" style="width:auto;min-height:auto"> Garder le style visuel et les références (épisode d'une même série)
         </label>
-        <p class="kf-hint" style="margin-top:.7rem">Une sauvegarde de « <b id="newProjOld"></b> » (.json, réimportable) se télécharge automatiquement avant de vider l'app.
-          Elle contient les liens des vidéos, pas les fichiers : pour garder les vidéos elles-mêmes, faites d'abord <b>Export › Tout exporter</b>.</p>
+        <p class="kf-hint" style="margin-top:.7rem">« <b id="newProjOld"></b> » est rangé dans <b>Mes projets</b> : vous pourrez le rouvrir à tout moment.</p>
         <div style="display:flex;gap:.5rem;margin-top:.7rem;flex-wrap:wrap">
           <button class="btn btn-gold" id="newProjConfirm" style="flex:2">✦ Créer le projet</button>
           <button class="btn btn-cyan" id="newProjToExport" style="flex:1">📦 Exporter d'abord</button>
@@ -857,9 +862,11 @@ function parseFlowMd(text) {
 
 const LocalAPI = (() => {
   let db = null;
-  async function openDB() { return new Promise((res, rej) => { const rq = indexedDB.open('studio_db_fix', 2); rq.onupgradeneeded = () => { const d = rq.result; const mk = (n, o) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, o); };
+  async function openDB() { return new Promise((res, rej) => { const rq = indexedDB.open('studio_db_fix', 3); rq.onupgradeneeded = () => { const d = rq.result; const mk = (n, o) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, o); };
       // v1 : données du projet (inchangées) — v2 : copie locale des vidéos (les liens Agnes expirent)
-      mk('users', {keyPath:'id', autoIncrement:true}); mk('projects', {keyPath:'id', autoIncrement:true}); mk('shots', {keyPath:'id', autoIncrement:true}); mk('references', {keyPath:'id', autoIncrement:true}); mk('videos', {keyPath:'shotId'}); }; rq.onsuccess = () => { db = rq.result; res(db); }; rq.onerror = rej; }); }
+      mk('users', {keyPath:'id', autoIncrement:true}); mk('projects', {keyPath:'id', autoIncrement:true}); mk('shots', {keyPath:'id', autoIncrement:true}); mk('references', {keyPath:'id', autoIncrement:true}); mk('videos', {keyPath:'shotId'});
+      // v3 : bibliothèque des projets rangés (ceux qui ne sont pas ouverts)
+      mk('library', {keyPath:'uid'}); }; rq.onsuccess = () => { db = rq.result; res(db); }; rq.onerror = rej; }); }
   const rq2p = r => new Promise((res, rej) => { r.onsuccess=()=>res(r.result); r.onerror=rej; });
   async function store(n, m) { const d=await openDB(); return d.transaction(n,m||'readonly').objectStore(n); }
   async function getAll(n) { const s=await store(n); return rq2p(s.getAll()); }
@@ -881,6 +888,12 @@ const LocalAPI = (() => {
     // Copie locale d'une vidéo : { shotId, url (lien d'origine), blob }
     async saveVideoBlob(shotId, url, blob) { const s=await store('videos','readwrite'); return rq2p(s.put({ shotId, url, blob, savedAt: Date.now() })); },
     async getVideoBlob(shotId) { const s=await store('videos'); return rq2p(s.get(shotId)); },
+    async deleteVideoBlob(shotId) { const s=await store('videos','readwrite'); return rq2p(s.delete(shotId)); },
+    // Bibliothèque : { uid, name, updatedAt, project, shots, references }
+    async libraryAll() { return (await getAll('library')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); },
+    async libraryGet(uid) { const s=await store('library'); return rq2p(s.get(uid)); },
+    async librarySave(entry) { const s=await store('library','readwrite'); return rq2p(s.put(entry)); },
+    async libraryDelete(uid) { const s=await store('library','readwrite'); return rq2p(s.delete(uid)); },
     
     // --- APPELS API AVEC POOL ---
     async agnesCall(path, payload, timeout=60) {
@@ -991,6 +1004,7 @@ function switchTab(name) {
   if(name==='genimg') renderImgGrid();
   if(name==='genvid') { renderIndividualVideos(); renderVidGrid(); }
   if(name==='analyze') loadCustomReferences();
+  if(name==='project') renderProjectList();
 }
 
 // --- RENDER STORYBOARD ---
@@ -1723,11 +1737,14 @@ $('importProjectBtn').onclick = () => {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
+      // Le projet ouvert est rangé dans « Mes projets » au lieu d'être écrasé
+      // (sauf si c'est le même projet qu'on réimporte).
+      const sameAsOpen = data.project && data.project.uid && PROJECT && PROJECT.uid === data.project.uid;
+      if (!sameAsOpen) await stashCurrentProject();
       if (data.project) {
-        await LocalAPI.saveProject(data.project);
-        PROJECT = data.project;
-        $('projectName').value = PROJECT.name || '';
-        $('projectPitch').value = PROJECT.pitch || '';
+        const p = { ...data.project }; delete p.id;   // réutilise l'enregistrement « projet » existant
+        await LocalAPI.saveProject(p);
+        if (p.uid) await LocalAPI.libraryDelete(p.uid).catch(() => {}); // il est ouvert : plus « rangé »
       }
       if (data.shots && Array.isArray(data.shots)) {
         await LocalAPI.clearShots();
@@ -1737,17 +1754,13 @@ $('importProjectBtn').onclick = () => {
         }
       }
       if (data.references) {
+        await LocalAPI.clearReferences(); // les références de l'autre projet restent avec lui
         for (const r of data.references) {
            delete r.id;
            await LocalAPI.saveReference(r);
         }
       }
-      SHOTS = await LocalAPI.getShots();
-      renderShots();
-      renderImgGrid();
-      renderIndividualVideos();
-      renderVidGrid();
-      await loadCustomReferences();
+      await refreshWorkspaceUI();
       toast('Projet importé avec succès', 'ok');
     } catch (err) {
       toast('Erreur lors de l\'import : ' + err.message, 'err');
@@ -2049,9 +2062,137 @@ async function generateAllVoicesBatch() {
 
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 document.querySelectorAll('#genMode button').forEach(b => { b.addEventListener('click', () => { document.querySelectorAll('#genMode button').forEach(x => x.classList.remove('active')); b.classList.add('active'); GEN_MODE = b.dataset.genmode; }); });
-$('loginBtn').onclick = async () => { try { const u = await LocalAPI.login($('loginUser').value, $('loginPin').value); $('loginBox').classList.add('hidden'); $('main').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden'); PROJECT = await LocalAPI.getProject(); if(PROJECT) { $('projectName').value = PROJECT.name||''; $('projectPitch').value = PROJECT.pitch||''; if(PROJECT.global_style) { GLOBAL_STYLE_PROMPT = PROJECT.global_style; $('styleStatus').textContent = "Style actif : " + GLOBAL_STYLE_PROMPT; $('styleStatus').className = "status ok"; } } SHOTS = await LocalAPI.getShots(); await loadCustomReferences(); toast('Bienvenue', 'ok'); } catch(e) { $('loginStatus').textContent = e.message; $('loginStatus').className='status err'; } };
+$('loginBtn').onclick = async () => { try { const u = await LocalAPI.login($('loginUser').value, $('loginPin').value); $('loginBox').classList.add('hidden'); $('main').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden'); PROJECT = await LocalAPI.getProject(); if(PROJECT) { $('projectName').value = PROJECT.name||''; $('projectPitch').value = PROJECT.pitch||''; if(PROJECT.global_style) { GLOBAL_STYLE_PROMPT = PROJECT.global_style; $('styleStatus').textContent = "Style actif : " + GLOBAL_STYLE_PROMPT; $('styleStatus').className = "status ok"; } } SHOTS = await LocalAPI.getShots(); await loadCustomReferences(); await renderProjectList(); toast('Bienvenue', 'ok'); } catch(e) { $('loginStatus').textContent = e.message; $('loginStatus').className='status err'; } };
 $('logoutBtn').onclick = () => { localStorage.removeItem('sf_session'); location.reload(); };
-$('saveProjectBtn').onclick = async () => { await LocalAPI.saveProject({name:$('projectName').value, pitch:$('projectPitch').value, global_style: GLOBAL_STYLE_PROMPT, uid: PROJECT && PROJECT.uid}); toast('Projet sauvegardé', 'ok'); };
+$('saveProjectBtn').onclick = async () => { await LocalAPI.saveProject({name:$('projectName').value, pitch:$('projectPitch').value, global_style: GLOBAL_STYLE_PROMPT, uid: PROJECT && PROJECT.uid}); renderProjectList(); toast('Projet sauvegardé', 'ok'); };
+
+// --- MES PROJETS (plusieurs projets) ---
+// L'espace de travail garde UN projet ouvert (comme avant : rien ne change pour le reste de l'app).
+// Les autres sont rangés dans la bibliothèque. Ouvrir = ranger l'actuel puis sortir l'autre.
+// Les ids des plans sont conservés : les copies locales des vidéos restent associées aux bons plans.
+
+// Un espace vide (aucun plan, ni nom, ni pitch) n'est pas un projet à ranger
+function workspaceHasContent() {
+  return !!(SHOTS.length || $('projectName').value.trim() || $('projectPitch').value.trim()
+    || (PROJECT && (PROJECT.name || PROJECT.pitch)));
+}
+
+// Range le projet ouvert dans la bibliothèque (sans toucher à l'espace de travail)
+async function stashCurrentProject() {
+  if (!workspaceHasContent()) return null;
+  const uid = await ensureProjectUid();
+  // Ce qui est tapé dans les champs mais pas encore sauvegardé est pris aussi
+  PROJECT.name = $('projectName').value.trim() || PROJECT.name || 'Sans titre';
+  PROJECT.pitch = $('projectPitch').value;
+  PROJECT.global_style = GLOBAL_STYLE_PROMPT;
+  await LocalAPI.saveProject(PROJECT);
+  const entry = { uid, name: PROJECT.name, updatedAt: Date.now(),
+    project: { ...PROJECT }, shots: await LocalAPI.getShots(), references: await LocalAPI.getReferences() };
+  delete entry.project.id;
+  await LocalAPI.librarySave(entry);
+  return entry;
+}
+
+// Remplit l'interface avec le projet ouvert (mêmes étapes qu'au démarrage)
+async function refreshWorkspaceUI() {
+  $('projectName').value = (PROJECT && PROJECT.name) || '';
+  $('projectPitch').value = (PROJECT && PROJECT.pitch) || '';
+  GLOBAL_STYLE_PROMPT = (PROJECT && PROJECT.global_style) || '';
+  if (GLOBAL_STYLE_PROMPT) { $('styleStatus').textContent = 'Style actif : ' + GLOBAL_STYLE_PROMPT; $('styleStatus').className = 'status ok'; }
+  else { $('styleStatus').textContent = ''; $('styleStatus').className = 'status hidden'; }
+  EXTRACTED_ENTITIES = { characters: [], locations: [] };
+  $('analyzeResults').classList.add('hidden');
+  $('exportZipName').value = '';
+  SHOTS = await LocalAPI.getShots();
+  renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid();
+  await loadCustomReferences();
+  await renderProjectList();
+}
+
+// Met un projet de la bibliothèque dans l'espace de travail
+async function loadFromLibrary(entry) {
+  await LocalAPI.clearShots();
+  await LocalAPI.clearReferences();
+  const p = { ...entry.project, uid: entry.uid }; delete p.id;
+  await LocalAPI.saveProject(p);            // réutilise l'enregistrement « projet » existant
+  for (const s of entry.shots || []) await LocalAPI.saveShot(s);         // ids conservés
+  for (const r of entry.references || []) await LocalAPI.saveReference(r);
+  await LocalAPI.libraryDelete(entry.uid);  // il est ouvert : il n'est plus « rangé »
+}
+
+window.openProject = async (uid) => {
+  const entry = await LocalAPI.libraryGet(uid);
+  if (!entry) return toast('Projet introuvable', 'err');
+  try {
+    await stashCurrentProject();
+    await loadFromLibrary(entry);
+    await refreshWorkspaceUI();
+    toast(`« ${entry.name} » ouvert`, 'ok');
+  } catch (e) { toast('Ouverture impossible : ' + e.message, 'err'); }
+};
+
+window.finishProject = async (uid) => {
+  const isOpen = !!(PROJECT && PROJECT.uid === uid);
+  const entry = isOpen ? null : await LocalAPI.libraryGet(uid);
+  const name = isOpen ? (($('projectName').value.trim()) || PROJECT.name || 'Sans titre') : (entry && entry.name);
+  if (!isOpen && !entry) return;
+  if (!confirm(`Marquer « ${name} » comme terminé et le retirer de la liste ?\n\nUne sauvegarde .json (réimportable) va se télécharger, au cas où.`)) return;
+  try {
+    // 1. Sauvegarde de sécurité
+    const data = isOpen ? { project: { ...PROJECT, name }, shots: SHOTS, references: await LocalAPI.getReferences() }
+                        : { project: entry.project, shots: entry.shots, references: entry.references };
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `projet_${slug(name) || 'termine'}_TERMINE.json`);
+    // 2. On libère la place prise par ses copies locales de vidéos
+    for (const s of data.shots || []) if (s.id !== undefined) await LocalAPI.deleteVideoBlob(s.id).catch(() => {});
+    // 3. On le retire
+    if (isOpen) {
+      await LocalAPI.clearShots();
+      const next = (await LocalAPI.libraryAll())[0];
+      if (next) {
+        await loadFromLibrary(next);                       // on ouvre le plus récent des autres
+      } else {
+        await LocalAPI.clearReferences();
+        await LocalAPI.saveProject({ name: '', pitch: '', global_style: '', uid: newUid() }); // espace vide
+      }
+      await refreshWorkspaceUI();
+      toast(next ? `« ${name} » terminé · « ${next.name} » ouvert` : `« ${name} » terminé`, 'ok');
+    } else {
+      await LocalAPI.libraryDelete(uid);
+      await renderProjectList();
+      toast(`« ${name} » terminé et retiré`, 'ok');
+    }
+  } catch (e) { toast('Erreur : ' + e.message, 'err'); }
+};
+
+async function renderProjectList() {
+  const box = $('projList'); if (!box) return;
+  const stats = shots => {
+    const withImg = shots.filter(s => s.images && s.images.length).length;
+    const vids = shots.filter(s => s.video_url).length;
+    return `${shots.length} plans · ${withImg} images · ${vids} vidéos`;
+  };
+  const when = t => t ? new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const lib = await LocalAPI.libraryAll().catch(() => []);
+  const rows = [];
+  if (workspaceHasContent() && (SHOTS.length || (PROJECT && PROJECT.name))) {
+    rows.push(`<div class="step" style="border-color:var(--navy);gap:.8rem">
+      <span class="kf-type clip" style="background:var(--navy);color:#fff">Ouvert</span>
+      <b style="flex:1">${esc($('projectName').value || (PROJECT && PROJECT.name) || 'Sans titre')}</b>
+      <span>${stats(SHOTS)}</span>
+      ${PROJECT && PROJECT.uid ? `<button class="btn-mini" onclick="finishProject('${esc(PROJECT.uid)}')">✓ Terminé</button>` : ''}
+    </div>`);
+  }
+  for (const e of lib) {
+    rows.push(`<div class="step" style="gap:.8rem">
+      <b style="flex:1">${esc(e.name || 'Sans titre')}</b>
+      <span>${stats(e.shots || [])} · rangé le ${when(e.updatedAt)}</span>
+      <button class="btn-mini" onclick="openProject('${esc(e.uid)}')">📂 Ouvrir</button>
+      <button class="btn-mini" onclick="finishProject('${esc(e.uid)}')">✓ Terminé</button>
+    </div>`);
+  }
+  $('projCount').textContent = rows.length;
+  box.innerHTML = rows.join('') || '<p class="hint-line">Aucun projet. Créez-en un avec « ✦ Nouveau projet ».</p>';
+}
 
 // --- NOUVEAU PROJET ---
 // L'app garde un seul projet à la fois : on sauvegarde l'actuel (.json), puis on repart à vide.
@@ -2067,17 +2208,13 @@ $('newProjConfirm').onclick = async () => {
   if (!name) { $('newProjName').focus(); return toast('Donnez un nom au nouveau projet', 'warn'); }
   const oldName = (PROJECT && PROJECT.name) || $('projectName').value || 'sans_nom';
   const keep = $('newProjKeepStyle').checked;
-  if (SHOTS.length && !confirm(`Vider « ${oldName} » (${SHOTS.length} plans) et créer « ${name} » ?\n\nUne sauvegarde .json de « ${oldName} » va se télécharger.`)) return;
+  if (SHOTS.length && !confirm(`Créer « ${name} » ?\n\n« ${oldName} » (${SHOTS.length} plans) sera rangé dans « Mes projets ».`)) return;
   const btn = $('newProjConfirm'); btn.disabled = true;
   try {
-    // 1. Sauvegarde de l'ancien projet (réimportable via « Importer un projet »)
-    if (SHOTS.length) {
-      const data = { project: PROJECT, shots: SHOTS, references: await LocalAPI.getReferences() };
-      downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `projet_${slug(oldName) || 'sans_nom'}.json`);
-    }
-    // 2. On vide : plans + copies locales des vidéos (elles ne correspondraient plus à aucun plan)
+    // 1. L'ancien projet est rangé dans « Mes projets » (avec ses copies locales de vidéos)
+    await stashCurrentProject();
+    // 2. On vide l'espace de travail
     await LocalAPI.clearShots();
-    await LocalAPI.clearVideos();
     if (!keep) {
       await LocalAPI.clearReferences();
       GLOBAL_STYLE_PROMPT = '';
@@ -2092,6 +2229,7 @@ $('newProjConfirm').onclick = async () => {
     renderShots(); renderImgGrid(); renderIndividualVideos(); renderVidGrid();
     await loadCustomReferences();
     $('newProjPanel').classList.add('hidden'); $('newProjName').value = '';
+    await renderProjectList();
     toast(`Projet « ${name} » créé`, 'ok');
   } catch (e) {
     toast('Erreur : ' + e.message, 'err');
@@ -2158,6 +2296,7 @@ async function init() {
       } 
       SHOTS = await LocalAPI.getShots(); 
       await loadCustomReferences(); 
+      await renderProjectList(); 
     } catch(e) { 
       console.warn(e); 
     } 
