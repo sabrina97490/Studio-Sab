@@ -760,7 +760,9 @@ function parseMd(text) {
 // L'ancien format (## P1 - Titre / description: …) reste lu par parseMd.
 // =====================================================================
 const SHOT_HEAD_RE = /^\s*(?:#{1,4}\s*)?\*\*\s*(P\d{1,3}[a-z]?)\s*·\s*(.+?)\s*\*\*\s*$/i;
-const isScenarioMd = t => t.split('\n').some(l => SHOT_HEAD_RE.test(l));
+// Épisode 6 et suivants : tableaux par acte « | Plan | Durée | Cadrage | Ce qu'on voit | Son / réplique | Animation | »
+const SHOT_TABLE_RE = /^\s*\|\s*\**\s*Plan\s*\**\s*\|.*Dur[ée]e/im;
+const isScenarioMd = t => t.split('\n').some(l => SHOT_HEAD_RE.test(l)) || SHOT_TABLE_RE.test(t);
 const isFlowMd = t => /Frames to Video/i.test(t) && /```/.test(t);
 const cleanMd = s => String(s || '').replace(/`([^`]*)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1').replace(/\s+/g, ' ').trim();
 
@@ -769,6 +771,8 @@ function animTypeOf(ident, note) {
   const n = (note || '').toLowerCase(), id = ident.toLowerCase();
   const refs = [...n.matchAll(/\bclips?\s+(p\d{1,3}[a-z]?)/g)].map(m => m[1]);
   if (refs.includes(id)) return 'clip';
+  if (!refs.length && /^\s*clip\b/.test(n)) return 'clip'; // « clip », « clip (court) », « clip, même cadre que P08 »
+  if (/\bou clip\b/.test(n)) return 'clip';                  // « P44 monté à l'envers, ou clip »
   if (refs.length || /montage|carton|logo|souvenir/.test(n)) return 'montage';
   return 'fixe';
 }
@@ -789,9 +793,11 @@ function parseScenarioMd(text) {
   const lines = text.replace(/\r/g, '').split('\n');
 
   // 1. Le tableau des plans (durée, image(s), animation, contenu)
-  const table = {}, tableOrder = [];
-  let cols = null;
+  const table = {}, tableOrder = [], lines4 = {};
+  let cols = null, tseq = '';
   for (const l of lines) {
+    const hd = l.match(/^\s*#{3,6}\s+(.*)$/);
+    if (hd) tseq = cleanMd(hd[1]);
     if (!/^\s*\|/.test(l)) { cols = null; continue; }
     const cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
     if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
@@ -799,15 +805,22 @@ function parseScenarioMd(text) {
     const id = cleanMd(cells[0]);
     if (!cols || !/^P\d{1,3}[a-z]?$/i.test(id)) continue;
     const get = name => { const i = cols.findIndex(c => c.startsWith(name)); return i >= 0 ? (cells[i] || '') : ''; };
+    // Tableau « Les répliques » (| Plan | Qui | Réplique | Voix |) : il complète un plan, il n'en crée pas
+    if (!cols.some(c => c.startsWith('dur'))) {
+      if (cols.includes('qui') && get('répl')) lines4[id.toLowerCase()] = `${cleanMd(get('qui'))} : ${cleanMd(get('répl')).replace(/[«»]/g, '').trim()}`;
+      continue;
+    }
     const imgCell = get('image');
-    table[id.toLowerCase()] = {
+    const k = id.toLowerCase();
+    if (!table[k]) tableOrder.push(k);
+    table[k] = {
       ident: id, time: cleanMd(get('temps')),
       duration: parseFloat(cleanMd(get('dur')).replace(',', '.')) || 0,
       image_files: imgCell.match(/[\w.-]+\.(?:png|jpe?g|webp)/gi) || [],
       endFromNext: /→/.test(imgCell),
-      anim: cleanMd(get('anim')), contenu: cleanMd(get('contenu'))
+      anim: cleanMd(get('anim')), contenu: cleanMd(get('contenu')),
+      voit: cleanMd(get("ce qu")), cadrage: cleanMd(get('cadrage')), son: get('son'), seq: tseq
     };
-    tableOrder.push(id.toLowerCase());
   }
 
   // 2. Les blocs de plans du scénario
@@ -817,6 +830,8 @@ function parseScenarioMd(text) {
   for (const raw of lines) {
     const m = raw.match(SHOT_HEAD_RE);
     if (m) { flush(); cur = { ident: m[1], head: m[2], body: [], seq }; continue; }
+    const ph = raw.match(/^\s*#{2,4}\s+(P\d{1,3}[a-z]?)\s*[—–-]\s*(.+)$/i);
+    if (ph) { flush(); cur = { ident: ph[1], head: cleanMd(ph[2]).replace(/\s*\((\d+(?:[.,]\d+)?)\s*s\)\s*$/i, ' · $1 s'), body: [], seq }; continue; }
     const h = raw.match(/^\s*(#{1,6})\s+(.*)$/);
     if (h) { flush(); seq = h[1].length >= 3 ? cleanMd(h[2]) : ''; continue; }
     if (cur) cur.body.push(raw);
@@ -824,7 +839,12 @@ function parseScenarioMd(text) {
   flush();
 
   // 3. Fusion tableau + scénario, dans l'ordre du tableau (puis les plans absents du tableau)
-  const keys = [...tableOrder, ...blockOrder.filter(k => !table[k])];
+  const planNum = k => { const m = k.match(/p(\d+)([a-z]?)/); return m ? +m[1] + (m[2] ? (m[2].charCodeAt(0) - 96) / 100 : 0) : 1e9; };
+  const keys = [...tableOrder];
+  for (const k of blockOrder.filter(k => !table[k])) {
+    const at = tableOrder.length ? keys.findIndex(x => planNum(x) > planNum(k)) : -1;
+    if (at >= 0) keys.splice(at, 0, k); else keys.push(k);
+  }
   const shots = keys.map(k => {
     const t = table[k] || {}, b = blocks[k] || { ident: t.ident, head: '', body: [], seq: '' };
     let time = t.time || '', dur = 0; const type = [];
@@ -847,16 +867,25 @@ function parseScenarioMd(text) {
     const typeTxt = type.join(', ');
     const norm = x => cleanMd(x).toLowerCase().replace(/[.\s]+$/, '');
     const anim_note = [t.anim, ...notes.filter(n => norm(n) !== norm(t.anim || ''))].filter(Boolean).join(' — ');
-    const anim_type = animTypeOf(b.ident || t.ident, anim_note);    const shot = {
+    const anim_type = animTypeOf(b.ident || t.ident, anim_note);
+    // Format en tableaux : « Ce qu'on voit » sert de contenu, « Cadrage » de type, « Son / réplique » donne la réplique
+    const son = t.son || '';
+    const sonScript = [...son.matchAll(/\*\*([^*«]+?)\s*:\s*((?:«[^»]*»\s*)+)\*\*/g)].map(m => `${cleanMd(m[1])} : ${(m[2].match(/«[^»]*»/g) || []).map(q => q.replace(/[«»]/g, '').trim()).join(' / ')}`).join('\n');
+    const sonTxt = cleanMd(son.replace(/\*\*[^*]*«[^»]*»[^*]*\*\*/g, '')).replace(/^[.\s—-]+|[.\s—-]+$/g, '');
+    const voit = t.voit || '';
+    let shortTitle = voit ? (voit.match(/^[^.!?]{3,90}[.!?]?/) || [voit.slice(0, 90)])[0].replace(/[.]$/, '') : '';
+    if ((shortTitle.match(/«/g) || []).length > (shortTitle.match(/»/g) || []).length) shortTitle = voit.slice(0, 90).replace(/[.]$/, ''); // ne pas couper une citation
+    const shot = {
       ident: b.ident || t.ident,
-      title: t.contenu || typeTxt || 'Plan',
-      description: [typeTxt && typeTxt + '.', desc || t.contenu].filter(Boolean).join(' '),
-      script, image_prompt: '',
+      title: t.contenu || shortTitle || typeTxt || 'Plan',
+      description: voit ? [t.cadrage && t.cadrage + '.', voit, sonTxt && 'Son : ' + sonTxt + '.'].filter(Boolean).join(' ')
+        : [typeTxt && typeTxt + '.', desc || t.contenu].filter(Boolean).join(' '),
+      script: script || sonScript || lines4[(b.ident || t.ident || '').toLowerCase()] || '', image_prompt: '',
       anim_prompt: anim_type === 'fixe' ? cameraPromptFromNote(anim_note) : '',
       anim_auto: anim_type === 'fixe',
       duration: dur || t.duration || 5,
       images: [], image_files: t.image_files || [],
-      anim_note, anim_type, time, sequence: b.seq || ''
+      anim_note, anim_type, time, sequence: b.seq || t.seq || ''
     };    if (t.endFromNext) shot.kf_end = 'next'; // « P08.png → P09.png » : fin = image du plan suivant
     return shot;
   });
@@ -891,6 +920,7 @@ function parseFlowMd(text) {
       ident, endIdent,
       wantsEnd: /derni[eè]re/i.test(mode) || /derni[eè]re image/i.test(entries),
       endFile: (entries.match(/([\w.-]+\.(?:png|jpe?g|webp))\s*\(derni/i) || [])[1] || '',
+      startFile: (entries.match(/([\w.-]+\.(?:png|jpe?g|webp))\s*\(premi/i) || [])[1] || '',
       seconds: parseFloat(field('Dur')) || 0,
       prompt: pm[1].trim(),
       clipName: (head.match(/`([^`]+\.mp4)`/) || [])[1] || '',
@@ -1531,12 +1561,35 @@ async function applyFlowClips(flow) {
     if (c.seconds) s.clip_seconds = c.seconds;      // durée du clip ≠ durée du plan au montage
     if (c.clipName) s.clip_name = c.clipName;
     s.clip_notes = c.notes || '';
+    // Les images nommées dans « Entrées » (P08-debut.png, P16.png pour P19…) sont attendues sur ce plan
+    const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+    const idx = f => (s.images || []).findIndex(im => same(im.name, f));
+    const files = [c.startFile, c.wantsEnd ? c.endFile : ''].filter(Boolean);
+    if (files.length) {
+      const cur = s.image_files || [];
+      s.image_files = cur.length ? [...cur, ...files.filter(f => !cur.some(x => same(x, f)))] : files;
+      s.images = s.images || [];
+      for (const f of files) { // déjà déposée sur un autre plan (P16.png, début de P19) : on la reprend
+        if (idx(f) >= 0) continue;
+        const src = SHOTS.flatMap(x => x.images || []).find(im => same(im.name, f));
+        if (!src) continue;
+        if (f === c.startFile) { s.images.unshift({ ...src }); if (Number.isInteger(s.kf_end)) s.kf_end += 1; }
+        else s.images.push({ ...src });
+      }
+      if (c.startFile && idx(c.startFile) >= 0) s.kf_start = idx(c.startFile);
+    }
     if (c.wantsEnd) {
-      // Fin = l'image de ce nom dans le plan si elle y est, sinon l'image de début du plan suivant
-      const own = c.endFile ? (s.images || []).findIndex(im => im.name === c.endFile) : -1;
-      s.kf_end = (own >= 0 && own !== startIndex(s)) ? own : 'next';
+      // Fin = l'image de ce nom dans le plan ; sinon, pour « P08 → P09 », l'image de début du plan suivant ;
+      // sinon elle sera prise au dépôt des images (kf_end_file)
+      s.kf_end_file = c.endFile || '';
+      const own = c.endFile ? idx(c.endFile) : -1;
+      const nxt = SHOTS[SHOTS.indexOf(s) + 1];
+      const nextStart = nxt && ((nxt.image_files || [])[0] || (nxt.ident + '.png'));
+      if (own >= 0 && own !== startIndex(s)) s.kf_end = own;
+      else if (!c.endFile || c.endIdent || same(nextStart, c.endFile)) s.kf_end = 'next';
+      else s.kf_end = null;
     } else {
-      s.kf_end = null; // « première image seule »
+      s.kf_end = null; s.kf_end_file = ''; // « première image seule »
     }
     await LocalAPI.saveShot(s);
     applied++;
@@ -1571,8 +1624,12 @@ $('confirmImportBtn').onclick = async () => {
     if (ex) {
       // Plan déjà là (réimport d'une nouvelle version) : on met à jour le texte,
       // on garde les images, la vidéo et les réglages début/fin déjà faits.
+      const flowClip = ex.anim_type === 'clip' && ex.anim_prompt && !ex.anim_auto; // prompt venu du fichier de prompts
       for (const k of ['title', 'description', 'script', 'duration', 'image_files', 'anim_note', 'anim_type', 'time', 'sequence']) {
-        if (s[k] !== undefined && s[k] !== '') ex[k] = s[k];
+        if (s[k] === undefined || s[k] === '') continue;
+        if (k === 'image_files') { if (s[k].length) ex[k] = [...s[k], ...(ex[k] || []).filter(f => !s[k].some(x => x.toLowerCase() === f.toLowerCase()))]; continue; }
+        if (k === 'anim_type' && flowClip) continue;
+        ex[k] = s[k];
       }
       if (s.image_prompt) ex.image_prompt = s.image_prompt;
       // Un prompt automatique ne remplace jamais un prompt écrit (Flow, IA ou à la main)
@@ -2073,16 +2130,19 @@ $('uploadAllBtn').onclick = () => {
     //    ou le fichier indiqué dans la colonne Image du storyboard.
     const readUrl = f => new Promise(res => { const r = new FileReader(); r.onload = ev => res(ev.target.result); r.readAsDataURL(f); });
     const targetsOf = name => {
-      const base = name.replace(/\.[^.]+$/, '').toLowerCase(), parts = base.split(/[_\s]+/);
+      const base = name.replace(/\.[^.]+$/, '').toLowerCase(), parts = base.split(/[_\s-]+/);
+      if (parts.includes('v') && !SHOTS.some(s => (s.image_files || []).some(f => f.toLowerCase() === name.toLowerCase()))) return null; // version verticale (P02-v.png)
       return SHOTS.filter(s => (s.image_files && s.image_files.length)
         ? s.image_files.some(f => f.toLowerCase() === name.toLowerCase()) // tout fichier de la colonne Image
         : !!s.ident && (base === s.ident.toLowerCase() || parts.includes(s.ident.toLowerCase())));
     };
     // Le 1er fichier de la colonne Image est l'image de début : il passe en tête du plan
-    const isFirstListed = (s, name) => !!(s.image_files && s.image_files.length && s.image_files[0].toLowerCase() === name.toLowerCase());
-    const leftovers = []; let byName = 0;
+    const isFirstListed = (s, name) => !!(s.image_files && s.image_files.length ? s.image_files[0].toLowerCase() === name.toLowerCase()
+      : /[-_ ](debut|début)\./i.test(name)); // « P08-debut.png » = image de début
+    const leftovers = [], vertical = []; let byName = 0;
     for (const file of files) {
       const targets = targetsOf(file.name);
+      if (targets === null) { vertical.push(file.name); continue; }
       if (!targets.length) { leftovers.push(file); continue; }
       const url = await readUrl(file);
       for (const s of targets) {
@@ -2096,12 +2156,15 @@ $('uploadAllBtn').onclick = () => {
           s.kf_start = 0;
         }
         else s.images.push({ url, name: file.name });
+        if (isFirstListed(s, file.name)) s.kf_start = s.images.findIndex(im => im.name === file.name);
+        if (s.kf_end_file && s.kf_end_file.toLowerCase() === file.name.toLowerCase()) s.kf_end = s.images.findIndex(im => im.name === file.name);
         await LocalAPI.saveShot(s);
       }
       byName++;
     }
     files = leftovers;
-    if (byName) toast(`${byName} image(s) rangée(s) d'après leur nom`, 'ok');
+    if (byName) toast(`${byName} image(s) rangée(s) d'après leur nom` + (vertical.length ? ` · ${vertical.length} version(s) verticale(s) laissée(s) de côté` : ''), 'ok');
+    else if (vertical.length) toast(`${vertical.length} version(s) verticale(s) laissée(s) de côté (${vertical.slice(0, 3).join(', ')}…)`, 'warn');
     if (!files.length) { renderImgGrid(); renderShots(); renderIndividualVideos(); return; }
 
     // 2. Les autres : comportement d'origine (dans l'ordre, sur les plans sans image)
