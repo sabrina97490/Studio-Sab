@@ -509,14 +509,22 @@ $('pushToGithubBtn').onclick = async () => {
       }
     }
     
+    // Ne jamais effacer une vidéo déjà générée sur GitHub : si l'app ne l'a pas encore récupérée,
+    // on garde le lien distant (même projet, même plan), comme si on avait fait « Récupérer les vidéos » avant.
+    // Pour régénérer exprès : « Réinitialiser les vidéos ».
+    $('ghStatus').textContent = '⏳ Lecture des vidéos déjà générées…';
+    const remote = await readRemoteStoryboard(user, repo, token) || [];
+    let kept = 0;
     const formattedShots = SHOTS.map(s => {
       const kf = getKeyframes(s);
+      const r = !s.video_url && !s.video_reset && remote.find(x => x.video_url && x.project_uid === uid && sameIdent(x.ident, s.ident));
+      if (r) kept++;
       return {
         ident: s.ident,
         title: s.title,
         anim_prompt: s.anim_prompt || s.script || s.description || "Cinematic motion",
-        images: s.images.map(img => ({ url: img.url })),
-        video_url: s.video_url || null,        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
+        images: (s.images || []).map(img => ({ url: img.url })),
+        video_url: s.video_url || (r ? r.video_url : null),        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
         first_frame: kf.start,
         last_frame: kf.end,
         seconds: clampSeconds(s.clip_seconds || s.duration),
@@ -534,7 +542,8 @@ $('pushToGithubBtn').onclick = async () => {
     const base64Content = btoa(unescape(encodeURIComponent(jsonContent)));
     const putResJson = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/storyboard.json`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '🤖 Update', content: base64Content, sha: sha }) });
     if (!putResJson.ok) throw new Error('Erreur JSON');
-    $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !';
+    for (const s of SHOTS.filter(s => s.video_reset)) { s.video_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
+    $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '');
   } catch (e) { $('ghStatus').className = 'status err'; $('ghStatus').textContent = '❌ ' + e.message; }
 };
 
@@ -546,11 +555,15 @@ $('pullFromGithubBtn').onclick = async () => {
   $('ghStatus').className = 'status';
 
   try {
-    const url = `https://raw.githubusercontent.com/${user}/${repo}/main/storyboard.json?t=${Date.now()}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Fichier storyboard.json introuvable sur ce dépôt.');
-    
-    const remoteData = await res.json();
+    // Avec le jeton : lecture par l'API, sans cache (raw.githubusercontent.com peut servir une version vieille de 5 min)
+    const token = $('ghToken').value.trim();
+    let remoteData = token ? await readRemoteStoryboard(user, repo, token) : null;
+    if (!remoteData) {
+      const url = `https://raw.githubusercontent.com/${user}/${repo}/main/storyboard.json?t=${Date.now()}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Fichier storyboard.json introuvable sur ce dépôt.');
+      remoteData = await res.json();
+    }
     if (!Array.isArray(remoteData)) throw new Error("Le fichier sur GitHub n'est pas un format valide.");
 
     // Le storyboard sur GitHub est-il celui de CE projet ? Sinon, le P01 de l'ancien projet
@@ -591,6 +604,7 @@ $('resetVideosBtn').onclick = async () => {
   if (!confirm("⚠️ Cela va effacer TOUS les liens vidéos de votre storyboard. Le script GitHub régénérera tout avec les nouveaux prompts. Continuer ?")) return;
   for (let s of SHOTS) {
     s.video_url = null;
+    s.video_reset = true; // l'envoi sur GitHub effacera aussi le lien distant (sinon il serait conservé)
     await LocalAPI.saveShot(s);
   }
   renderShots();
