@@ -966,10 +966,18 @@ function parseFlowMd(text) {
 //   | N° | Plan | Réplique (ou « À coller… ») | Durée visée | Jeu |
 //   | Temps | Plan | Qui | Réplique |                 ← ordre du film (facultatif)
 // =====================================================================
-const isVoiceMd = t => /^\s*\|\s*N°\s*\|\s*Plan\s*\|/mi.test(t);
+// Épisode 5 : « | N° | Plan | Réplique… | » par personnage. Épisode 6 : un seul tableau « | # | Plan | Qui parle | Réplique | Voix à enregistrer | … | »
+const VOICE_TEXT_COL = c => /^(r[ée]plique|texte|[àa] coller|phrase|dialogue)/.test(c);
+const voiceHeaderCols = l => /^\s*\|/.test(l) ? l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replace(/[*`_]/g, '').trim().toLowerCase()) : null;
+const isVoiceHeader = cols => !!cols && cols.includes('plan') && cols.some(VOICE_TEXT_COL);
+// Script des voix = au moins un tableau avec une colonne « Plan » et une colonne de texte (Réplique, Texte, À coller…)
+const isVoiceMd = t => t.split('\n').some(l => isVoiceHeader(voiceHeaderCols(l)));
+// Format « épisode 5 » : des tableaux numérotés (N° : C01, M01…), un par personnage
+const isNumberedVoiceMd = t => t.split('\n').some(l => { const c = voiceHeaderCols(l); return isVoiceHeader(c) && /^(n°|id|réf)/.test(c[0]); });
 const voiceKey = name => String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
 function parseVoiceMd(text) {
+  if (!isNumberedVoiceMd(text)) return parseVoiceRecordMd(text);
   const clean = s => String(s || '').replace(/`([^`]*)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1').replace(/\s+/g, ' ').trim();
   const lines = text.replace(/\r/g, '').split('\n');
   const title = clean((lines.find(l => /^#\s/.test(l)) || '').replace(/^#\s*/, ''));
@@ -988,19 +996,24 @@ function parseVoiceMd(text) {
     if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
     if (!cols) {
       cols = cells.map(c => clean(c).toLowerCase());
-      kind = cols[0].startsWith('personnage') ? 'chars' : cols[0] === 'n°' ? 'lines' : (cols[0] === 'temps' && cols.includes('qui')) ? 'order' : null;
+      kind = (cols[0].startsWith('personnage') && cols.some(c => /^(âge|age|la voix|voix|le jeu|jeu|description)/.test(c))) ? 'chars'
+        : /^(n°|id|réf)/.test(cols[0]) ? 'lines' : (cols[0] === 'temps' && cols.includes('qui')) ? 'order' : null;
       continue;
     }
     const get = name => { const i = cols.findIndex(c => c.startsWith(name)); return i >= 0 ? (cells[i] || '') : ''; };
     if (kind === 'chars') {
       const full = clean(cells[0]);
-      characters.push({ key: voiceKey(full), name: clean(full.replace(/\(.*?\)/g, '')), note: (full.match(/\((.*?)\)/) || [])[1] || '',
-        age: clean(get('âge') || get('age')), voiceDesc: clean(get('la voix') || get('voix')), jeu: clean(get('le jeu') || get('jeu')), own: false });
+      const c = { key: voiceKey(full), name: clean(full.replace(/\(.*?\)/g, '')), note: (full.match(/\((.*?)\)/) || [])[1] || '',
+        age: clean(get('âge') || get('age')), voiceDesc: clean(get('la voix') || get('voix')), jeu: clean(get('le jeu') || get('jeu')), own: false };
+      const ex = characters.find(x => x.key === c.key);
+      if (ex) { for (const k of ['note', 'age', 'voiceDesc', 'jeu']) if (!ex[k] && c[k]) ex[k] = c[k]; } else characters.push(c);
     } else if (kind === 'lines') {
       const id = clean(cells[0]).toUpperCase();
       if (!/^[A-Z]\d{1,3}$/.test(id)) continue;
-      let ch = findChar(heading);
-      if (!ch) { ch = { key: voiceKey(heading) || 'voix', name: heading || 'Voix', note: '', age: '', voiceDesc: '', jeu: '', own: false }; characters.push(ch); }
+      const who = clean(get('voix à') || get('personnage') || get('qui')).split(/\s*[,(—]\s*/)[0];
+      const label = who || heading;
+      let ch = findChar(label);
+      if (!ch) { ch = { key: voiceKey(label) || 'voix', name: label || 'Voix', note: '', age: '', voiceDesc: '', jeu: '', own: false }; characters.push(ch); }
       if (/ta voix|ma voix|au t[ée]l[ée]phone|enregistr/i.test(heading)) ch.own = true;
       const raw = clean(cols.findIndex(c => c.startsWith('réplique') || c.startsWith('replique') || c.startsWith('à coller') || c.startsWith('texte')) >= 0
         ? cells[cols.findIndex(c => c.startsWith('réplique') || c.startsWith('replique') || c.startsWith('à coller') || c.startsWith('texte'))] : cells[2]);
@@ -1020,6 +1033,68 @@ function parseVoiceMd(text) {
   voiceLines.forEach((v, i) => { const k = filmOrder.indexOf(v.id); v.order = k >= 0 ? k : 1000 + i; });
   voiceLines.sort((a, b) => a.order - b.order);
   return { title, characters: characters.filter(c => voiceLines.some(v => v.char === c.key)), lines: voiceLines };
+}
+
+// Tous les autres scripts de voix : n'importe quel tableau avec une colonne Plan et une colonne de texte.
+//   Épisode 6 : | # | Plan | Qui parle (à l'image) | Réplique | Voix à enregistrer | Durée visée | Comment la dire |
+//   Storyboard : | Plan | Qui | Réplique | Voix |        ou encore : | Plan | Personnage | Texte |
+// La voix vient de « Voix à enregistrer », sinon « Personnage », « Voix », « Qui », sinon du titre de la section.
+// « Hugo à 8 ans », « Hugo (8 ans) », « Hugo enfant, grainée » : le nom est gardé, l'âge sert à séparer enfant / adulte
+// quand une même personne a les deux (une voix d'enfant, une voix d'homme).
+// Les répliques sans numéro sont numérotées par voix (H01, A01, L01…), comme M01 à l'épisode 5, pour le dépôt de fichiers.
+function parseVoiceRecordMd(text) {
+  const clean = s => String(s || '').replace(/`([^`]*)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1').replace(/\s+/g, ' ').trim();
+  const lines = text.replace(/\r/g, '').split('\n');
+  const title = clean((lines.find(l => /^#\s/.test(l)) || '').replace(/^#\s*/, ''));
+  const rows = []; let cols = null, heading = '';
+  for (const l of lines) {
+    const hd = l.match(/^\s*#{2,4}\s+(.*)$/);
+    if (hd) { heading = clean(hd[1]); cols = null; continue; }
+    if (!/^\s*\|/.test(l)) { cols = null; continue; }
+    const cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+    if (!cols) { const c = voiceHeaderCols(l); cols = isVoiceHeader(c) ? c : 'skip'; continue; }
+    if (cols === 'skip') continue;
+    const get = test => { const i = cols.findIndex(test); return i >= 0 ? clean(cells[i] || '') : ''; };
+    const reply = get(VOICE_TEXT_COL).replace(/^«\s*|\s*»$/g, '').trim();
+    if (!reply || /^[—–-]+$/.test(reply)) continue;
+    const plan = (get(c => c === 'plan').toUpperCase().match(/P\d{1,3}[A-Z]?/) || [''])[0].replace(/[A-Z]$/, x => x.toLowerCase());
+    const who = get(c => c === 'qui' || c.startsWith('qui '));
+    const raw = get(c => c.startsWith('voix à')) || get(c => c.startsWith('personnage')) || get(c => c === 'voix' || c.startsWith('voix ')) || who || heading || 'Voix';
+    const ageM = raw.match(/(\d+)\s*ans/i);
+    const person = clean(raw.replace(/\s*(?:à\s+)?\(?\d+\s*ans\)?/i, '').split(/\s*[,(—–]\s*/)[0]) || 'Voix';
+    const idCell = get(c => /^(n°|id|réf)/.test(c)).toUpperCase();
+    rows.push({ plan, reply, who, person, age: ageM ? +ageM[1] : null, id: /^[A-Z]\d{1,3}$/.test(idCell) ? idCell : '',
+      target: parseFloat(get(c => c.startsWith('dur')).replace(',', '.')) || 0,
+      how: get(c => /^(comment|jeu|le jeu|ton|intention|indication)/.test(c)) });
+  }
+  // Une voix par personne, séparée en enfant / adulte si la personne a les deux âges
+  const ages = {}; rows.forEach(r => { (ages[r.person] = ages[r.person] || []).push(r.age); });
+  const voiceOf = r => { const a = ages[r.person].filter(x => x != null); const both = a.some(x => x < 18) && a.some(x => x >= 18);
+    return both ? `${r.person} ${r.age < 18 ? 'enfant' : 'adulte'}` : r.person; };
+  const characters = [], used = new Set(rows.filter(r => r.id).map(r => r.id[0])), count = {};
+  const letterFor = name => { for (const ch of [...name.split(/\s+/).map(w => w[0]), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c => (c || '').toUpperCase()))
+    if (/[A-Z]/.test(ch) && !used.has(ch)) { used.add(ch); return ch; } return 'X'; };
+  // Indications de jeu que Fish Audio S2 sait jouer entre crochets (le reste reste en note « Jeu »)
+  const TAGS = [[/chuchot/i, 'whispering'], [/trembl/i, 'trembling'], [/\bdou(x|ce)\b|mi-voix/i, 'softly'], [/\bcalme\b/i, 'calm'], [/gorge.*serr/i, 'emotional'], [/sourire/i, 'smiling']];
+  const ids = new Set();
+  const voiceLines = rows.map((r, i) => {
+    const name = voiceOf(r), key = voiceKey(name) || 'voix';
+    let ch = characters.find(c => c.key === key);
+    if (!ch) { ch = { key, name, note: '', age: '', voiceDesc: '', jeu: '', own: false, letter: null, ages: [] }; characters.push(ch); }
+    if (r.age != null && !ch.ages.includes(r.age)) ch.ages.push(r.age);
+    let id = r.id;
+    if (!id || ids.has(id)) { if (!ch.letter) ch.letter = letterFor(name); do { count[key] = (count[key] || 0) + 1; id = ch.letter + String(count[key]).padStart(2, '0'); } while (ids.has(id)); }
+    ids.add(id);
+    const tags = TAGS.filter(([re]) => re.test(r.how)).map(([, t]) => t);
+    const spoken = r.who && !voiceKey(r.who).startsWith(voiceKey(r.person)) ? `${r.who} parle, avec la voix de ${r.person}${r.age != null ? ' à ' + r.age + ' ans' : ''}. ` : (r.age != null ? `${r.age} ans. ` : '');
+    return { id, char: key, plan: r.plan,
+      text: (tags.length && !/^\s*\[/.test(r.reply) ? `[${tags.join(', ')}] ` : '') + r.reply,
+      target: r.target, jeu: (spoken + r.how).trim(), order: i };
+  });
+  characters.forEach(c => { c.ages.sort((a, b) => a - b); c.age = c.ages.length ? (c.ages.length > 1 ? `${c.ages[0]} à ${c.ages[c.ages.length - 1]} ans` : `${c.ages[0]} ans`) : '';
+    delete c.letter; delete c.ages; });
+  return { title, characters, lines: voiceLines };
 }
 
 const LocalAPI = (() => {
@@ -1544,7 +1619,7 @@ $('mdInput').onchange = async (e) => {
     TEMP_FLOW = parseVoiceMd(text);
     const v = TEMP_FLOW, tot = v.lines.reduce((a, l) => a + (l.target || 0), 0);
     const unknownPlans = [...new Set(v.lines.map(l => l.plan))].filter(pl => pl && !SHOTS.some(s => sameIdent(s.ident, pl)));
-    $('mdStatus').textContent = `Script des voix : ${v.characters.length} personnages · ${v.lines.length} répliques · ${fmtSec(tot)} visées`
+    $('mdStatus').textContent = `Script des voix : ${v.characters.length} personnages · ${v.lines.length} répliques${tot ? ' · ' + fmtSec(tot) + ' visées' : ''}`
       + (unknownPlans.length ? ` · plans absents du storyboard : ${unknownPlans.join(', ')}` : '');
     $('mdStatus').className = 'status ' + (unknownPlans.length ? 'err' : 'ok');
     $('mdShotsPreview').innerHTML = v.characters.map(c => `<div class="step"><b>${esc(c.name)}</b> · ${c.own ? '🎤 ma voix' : 'voix générée'} · ${v.lines.filter(l => l.char === c.key).map(l => l.id).join(', ')}</div>`).join('');
@@ -2667,7 +2742,7 @@ function renderVoices() {
   const target = vd.lines.reduce((a, l) => a + (l.target || 0), 0);
   const real = vd.lines.reduce((a, l) => a + ((pickedTake(l) || {}).duration || 0), 0);
   sum.classList.remove('hidden'); sum.className = 'status ' + (done === vd.lines.length ? 'ok' : '');
-  sum.textContent = `${vd.title || 'Script des voix'} · ${vd.characters.length} personnages · ${done}/${vd.lines.length} répliques prêtes · ${fmtSec(target)} visées${real ? ' · ' + fmtSec(real) + ' réelles (versions ★)' : ''}`;
+  sum.textContent = `${vd.title || 'Script des voix'} · ${vd.characters.length} personnages · ${done}/${vd.lines.length} répliques prêtes${target ? ' · ' + fmtSec(target) + ' visées' : ''}${real ? ' · ' + fmtSec(real) + ' réelles (versions ★)' : ''}`;
   const tagged = t => esc(t).replace(/\[([^\]]+)\]/g, '<span class="vc-tag">[$1]</span>');
   cast.innerHTML = vd.characters.map(ch => {
     const lines = vd.lines.filter(l => l.char === ch.key);
@@ -2729,7 +2804,7 @@ function voiceBlockFor(s) {
 $('voiceMdInput').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   const text = await f.text();
-  if (!isVoiceMd(text)) { e.target.value = ''; return toast("Ce fichier n'est pas un script de voix (tableau « N° | Plan | … » introuvable)", 'err'); }
+  if (!isVoiceMd(text)) { e.target.value = ''; return toast("Ce fichier n'est pas un script de voix : aucun tableau avec une colonne « Plan » et une colonne « Réplique » (ou « Texte », « À coller »)", 'err'); }
   const parsed = parseVoiceMd(text);
   await importVoiceScript(parsed); e.target.value = '';
   renderVoices(); renderShots();
