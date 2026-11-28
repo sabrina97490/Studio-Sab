@@ -514,17 +514,25 @@ $('pushToGithubBtn').onclick = async () => {
     // Pour régénérer exprès : « Réinitialiser les vidéos ».
     $('ghStatus').textContent = '⏳ Lecture des vidéos déjà générées…';
     const remote = await readRemoteStoryboard(user, repo, token) || [];
-    let kept = 0;
+    let kept = 0, redoSent = 0;
     const formattedShots = SHOTS.map(s => {
       const kf = getKeyframes(s);
       const r = !s.video_url && !s.video_reset && remote.find(x => x.video_url && x.project_uid === uid && sameIdent(x.ident, s.ident));
       if (r) kept++;
+      let video = s.video_url || (r ? r.video_url : null);
+      if (s.redo_night) {
+        // « 🌙 Refaire cette nuit » : on envoie le plan sans vidéo pour que la génération de nuit le refasse.
+        // Si la nuit a déjà livré la nouvelle vidéo (différente de l'ancienne), on la garde.
+        const rr = remote.find(x => x.project_uid === uid && sameIdent(x.ident, s.ident));
+        video = (rr && rr.video_url && rr.video_url !== s.redo_old_url) ? rr.video_url : null;
+        if (!video) redoSent++;
+      }
       return {
         ident: s.ident,
         title: s.title,
         anim_prompt: s.anim_prompt || s.script || s.description || "Cinematic motion",
         images: (s.images || []).map(img => ({ url: img.url })),
-        video_url: s.video_url || (r ? r.video_url : null),        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
+        video_url: video,        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
         first_frame: kf.start,
         last_frame: kf.end,
         seconds: clampSeconds(s.clip_seconds || s.duration),
@@ -543,7 +551,8 @@ $('pushToGithubBtn').onclick = async () => {
     const putResJson = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/storyboard.json`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '🤖 Update', content: base64Content, sha: sha }) });
     if (!putResJson.ok) throw new Error('Erreur JSON');
     for (const s of SHOTS.filter(s => s.video_reset)) { s.video_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
-    $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '');
+    $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '')
+      + (redoSent ? ` 🌙 ${redoSent} vidéo(s) à refaire : la génération de nuit les refera, puis « Récupérer les vidéos ».` : '');
   } catch (e) { $('ghStatus').className = 'status err'; $('ghStatus').textContent = '❌ ' + e.message; }
 };
 
@@ -577,6 +586,10 @@ $('pullFromGithubBtn').onclick = async () => {
     for (const remoteShot of remoteData) {
       const localShot = SHOTS.find(s => s.ident === remoteShot.ident);
       if (localShot && remoteShot.video_url) {
+        if (localShot.redo_night) {
+          if (remoteShot.video_url === localShot.redo_old_url) continue; // pas encore refaite
+          localShot.redo_night = false; delete localShot.redo_old_url;  // la nouvelle est arrivée
+        }
         localShot.video_url = remoteShot.video_url;
         await LocalAPI.saveShot(localShot);
         keepVideoCopy(localShot);
@@ -605,6 +618,7 @@ $('resetVideosBtn').onclick = async () => {
   for (let s of SHOTS) {
     s.video_url = null;
     s.video_reset = true; // l'envoi sur GitHub effacera aussi le lien distant (sinon il serait conservé)
+    s.redo_night = false; delete s.redo_old_url;
     await LocalAPI.saveShot(s);
   }
   renderShots();
@@ -1016,7 +1030,10 @@ const LocalAPI = (() => {
       // v3 : bibliothèque des projets rangés (ceux qui ne sont pas ouverts)
       mk('library', {keyPath:'uid'});
       // v4 : fichiers des voix (générées ou déposées), clé « uid du projet|M01|a »
-      mk('voices', {keyPath:'key'}); }; rq.onsuccess = () => { db = rq.result; res(db); }; rq.onerror = rej; }); }
+      mk('voices', {keyPath:'key'}); };
+      // Un ancien onglet Studio Films ouvert sur l'appareil (fréquent sur iPhone) empêche la mise à jour de la base : on le dit
+      rq.onblocked = () => dbBlockedNotice();
+      rq.onsuccess = () => { db = rq.result; db.onversionchange = () => { try { db.close(); } catch (e) {} dbBlockedNotice(true); }; res(db); }; rq.onerror = rej; }); }
   const rq2p = r => new Promise((res, rej) => { r.onsuccess=()=>res(r.result); r.onerror=rej; });
   async function store(n, m) { const d=await openDB(); return d.transaction(n,m||'readonly').objectStore(n); }
   async function getAll(n) { const s=await store(n); return rq2p(s.getAll()); }
@@ -1292,7 +1309,7 @@ window.addEndFrame = (id) => {
     };
     reader.readAsDataURL(file);
   };
-  input.click();
+  openPicker(input);
 };
 
 // L'IA regarde les images de début/fin et écrit un prompt de mouvement (modifiable ensuite)
@@ -1347,7 +1364,8 @@ function renderIndividualVideos() {
     <div class="card drop-zone" style="padding:.6rem; text-align:center;">
       <div style="font-weight:bold; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.4rem;">
         <span style="font-size:.85rem;color:var(--navy);text-align:left">${esc(s.ident)} - ${esc((s.title || '').substring(0, 28))}${s.anim_type ? ` <span class="kf-type ${s.anim_type}">${ANIM_LABEL[s.anim_type]}</span>` : ''}</span>
-        ${s.video_url ? '<span class="badge" style="background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">✅ Fait</span>' : ''}
+        ${s.redo_night ? '<span class="badge" style="background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">🌙 À refaire</span>'
+          : s.video_url ? '<span class="badge" style="background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">✅ Fait</span>' : ''}
       </div>
 
       <div class="kf-pair">
@@ -1379,9 +1397,21 @@ function renderIndividualVideos() {
       <button class="btn btn-gold" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="genSingleVideo(${s.id}, this)">
         ${s.video_url ? '🔄 Régénérer' : '▶️ Générer'} ${kf.end ? '(début → fin)' : '(depuis le début)'}
       </button>
+      ${s.video_url || s.redo_night ? `<button class="btn ${s.redo_night ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightRedo(${s.id})" title="La génération de nuit refera ce plan (pensez à « Envoyer sur GitHub »). La vidéo actuelle reste jusqu'à l'arrivée de la nouvelle.">
+        ${s.redo_night ? '🌙 Prévu cette nuit · Annuler' : '🌙 Refaire cette nuit'}</button>` : ''}
     </div>`;
   }).join('');
 }
+
+// « 🌙 Refaire cette nuit » : marque un plan pour que la génération de nuit refasse SA vidéo, sans toucher aux autres.
+// La vidéo actuelle reste visible jusqu'à ce que « Récupérer les vidéos » rapporte la nouvelle.
+window.toggleNightRedo = async id => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  if (s.redo_night) { s.redo_night = false; delete s.redo_old_url; toast(`${s.ident} : refaire annulé (pensez à « Envoyer sur GitHub » si vous l'aviez déjà envoyé)`, 'ok'); }
+  else { s.redo_night = true; s.redo_old_url = s.video_url || ''; toast(`${s.ident} sera refait cette nuit : cliquez sur « Envoyer sur GitHub » pour le transmettre`, 'ok'); }
+  await LocalAPI.saveShot(s);
+  renderShots(); renderIndividualVideos();
+};
 
 // --- FONCTION POUR GÉNÉRER UNE SEULE VIDÉO ---
 window.genSingleVideo = async (id, btnElement) => {
@@ -1398,7 +1428,7 @@ window.genSingleVideo = async (id, btnElement) => {
       btn.innerHTML = `⏳ ${progressLabel(status, elapsed, progress)}`;
     });
     
-    s.video_url = url;
+    s.video_url = url; s.redo_night = false; delete s.redo_old_url;
     await LocalAPI.saveShot(s);
     keepVideoCopy(s); // copie locale tout de suite : le lien Agnes expirera
     toast('Vidéo générée !', 'ok');
@@ -1971,13 +2001,34 @@ async function exportZip(mode = 'all') {
   }
 }
 
+
+// --- Safari / iPhone ---
+// Base bloquée par un autre onglet : bandeau visible (un toast disparaît trop vite)
+function dbBlockedNotice(thisTabIsOld) {
+  if (document.getElementById('dbBlocked')) return;
+  const d = document.createElement('div'); d.id = 'dbBlocked';
+  d.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99999;background:#b4232f;color:#fff;padding:14px 18px;font:600 15px/1.4 system-ui,sans-serif;text-align:center';
+  d.textContent = thisTabIsOld
+    ? 'Studio Films a été mis à jour dans un autre onglet : rechargez cette page.'
+    : 'Un autre onglet Studio Films est ouvert sur cet appareil avec une ancienne version et bloque vos données. Fermez tous les onglets Studio Films (sur iPhone : bouton des onglets de Safari), puis rouvrez l’app.';
+  document.body.appendChild(d);
+}
+// Sélecteur de fichiers posé dans la page : sur iPhone, un sélecteur créé « en l'air » peut être perdu
+// pendant le choix du fichier (surtout s'il vient d'iCloud), et rien ne se passe ensuite.
+function openPicker(input) {
+  input.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(input);
+  input.addEventListener('change', () => setTimeout(() => input.remove(), 1000));
+  input.click();
+}
 $('importProjectBtn').onclick = () => {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = '.json';
+  input.accept = '.json,application/json';
   input.onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    toast(`Lecture de « ${file.name} »…`);
     try {
       const data = JSON.parse(await file.text());
       // Le projet ouvert est rangé dans « Mes projets » au lieu d'être écrasé
@@ -2009,7 +2060,7 @@ $('importProjectBtn').onclick = () => {
       toast('Erreur lors de l\'import : ' + err.message, 'err');
     }
   };
-  input.click();
+  openPicker(input);
 };
 
 $('customRefInput').onchange = async (e) => {
@@ -2106,7 +2157,7 @@ window.uploadOneImg = (id) => {
     };
     reader.readAsDataURL(file);
   };
-  input.click();
+  openPicker(input);
 };
 
 window.replaceImg = (id) => {
@@ -2128,7 +2179,7 @@ window.replaceImg = (id) => {
     };
     reader.readAsDataURL(file);
   };
-  input.click();
+  openPicker(input);
 };
 
 $('uploadAllBtn').onclick = () => {
@@ -2204,7 +2255,7 @@ $('uploadAllBtn').onclick = () => {
     renderShots();
     toast('Lot uploadé', 'ok');
   };
-  input.click();
+  openPicker(input);
 };
 
 async function generateAllImagesBatch() {
@@ -2250,7 +2301,7 @@ async function generateAllImagesBatch() {
 }
 
 async function generateAllVideosBatch() {
-  const conc = parseInt($('vidConcurrency').value)||1; const onlyClips = $('vidOnlyClips') && $('vidOnlyClips').checked; const queue = SHOTS.filter(s=>s.images.length > 0 && !s.video_url && (!onlyClips || !s.anim_type || s.anim_type === 'clip')); // plans sans type (ancien format) : toujours générés
+  const conc = parseInt($('vidConcurrency').value)||1; const onlyClips = $('vidOnlyClips') && $('vidOnlyClips').checked; const queue = SHOTS.filter(s=>s.images.length > 0 && (!s.video_url || s.redo_night) && (!onlyClips || !s.anim_type || s.anim_type === 'clip')); // plans sans type (ancien format) : toujours générés
   if(!queue.length) { toast(onlyClips ? 'Aucun plan « clip » avec image et sans vidéo (décochez l\'option pour inclure les plans fixes)' : 'Aucun plan avec image', 'warn'); return; }
   let cursor=0, done=0; $('genVidSteps').classList.remove('hidden'); $('genVidSteps').innerHTML = `<div class="step">Progression: <span id="progVid">0/${queue.length}</span></div>`;
   const rows = {}; queue.forEach((s, i) => { const row = document.createElement('div'); row.className = 'step'; row.innerHTML = `<span class="ico">⏳</span><b>${esc(s.ident)}</b> · En attente`; $('genVidSteps').appendChild(row); rows[i] = row; });
@@ -2261,7 +2312,7 @@ async function generateAllVideosBatch() {
         row.className = 'step running'; row.innerHTML = `<span class="spinner"></span> <b>${esc(s.ident)}</b> · Création…`;
         const kfTag = getKeyframes(s).end ? ' · début → fin' : '';
         const url = await generateShotVideo(s, (status, elapsed, progress) => { row.innerHTML = `<span class="spinner"></span> <b>${esc(s.ident)}</b>${kfTag} · ${esc(progressLabel(status, elapsed, progress))}`; });
-        s.video_url = url; await LocalAPI.saveShot(s); keepVideoCopy(s); done++; row.className = 'step done'; row.innerHTML = `✅ <b>${esc(s.ident)}</b>${kfTag} · Terminé`;
+        s.video_url = url; s.redo_night = false; delete s.redo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(s); done++; row.className = 'step done'; row.innerHTML = `✅ <b>${esc(s.ident)}</b>${kfTag} · Terminé`;
       } catch(e) { done++; row.className = 'step error'; row.innerHTML = `❌ <b>${esc(s.ident)}</b> · ${esc(e.message)}`; }
       $('progVid').textContent = `${done}/${queue.length}`;
     }
@@ -2603,7 +2654,7 @@ async function dropAudioFiles(files, forcedLine) {
   renderVoices(); renderShots();
   toast(`${placed.length} fichier(s) rangé(s)` + (unknown.length ? ` · non reconnus : ${unknown.join(', ')}` : ''), unknown.length ? 'warn' : 'ok');
 }
-const pickAudio = (multiple, cb) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.webm,.flac'; i.multiple = multiple; i.onchange = e => cb(Array.from(e.target.files)); i.click(); };
+const pickAudio = (multiple, cb) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.webm,.flac'; i.multiple = multiple; i.onchange = e => cb(Array.from(e.target.files)); openPicker(i); };
 window.voiceUploadLine = id => pickAudio(false, files => dropAudioFiles(files, id));
 window.voiceUploadTake = key => { const ch = voiceData().characters.find(c => c.key === key); pickAudio(false, async files => { if (!files[0]) return; await ensureProjectUid(); await storeAudioFile(files[0], '#' + key, 'prise'); await refreshVoiceIndex(); renderVoices(); toast(`Prise complète de ${ch.name} enregistrée`, 'ok'); }); };
 
