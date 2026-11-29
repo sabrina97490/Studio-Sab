@@ -483,7 +483,7 @@ async function nightRunRisk(user, repo, token) {
     if (!r.ok) return []; // token sans droit "Actions" : on ne peut pas vérifier, on n'empêche rien
     if (!(await r.json()).total_count) return [];
     const remote = await readRemoteStoryboard(user, repo, token) || [];
-    const local = new Set([...SHOTS.map(s => s.ident), ...SHOTS.filter(hasVertical).map(s => s.ident + '-v')]);
+    const local = new Set([...SHOTS.map(s => s.ident), ...SHOTS.filter(s => sendsVertical(s, remote, PROJECT && PROJECT.uid)).map(s => s.ident + '-v')]);
     return remote.filter(s => !s.video_url && s.images && s.images.length && !local.has(s.ident)).map(s => s.ident);
   } catch (e) { return []; }
 }
@@ -568,12 +568,14 @@ $('pushToGithubBtn').onclick = async () => {
     });
     // Versions 9:16 : un plan « P02-v » de plus par plan qui a son image 9:16 de début.
     // Mêmes protections que le 16:9 : on garde la vidéo déjà générée la nuit, sauf réinitialisation ou « refaire ».
-    for (const s of SHOTS.filter(hasVertical)) {
+    let vNight = 0;
+    for (const s of SHOTS.filter(x => sendsVertical(x, remote, uid))) {
       const vid = s.ident + '-v', kf = vKeyframes(s);
       const rr = remote.find(x => x.project_uid === uid && sameIdent(x.ident, vid));
       let video = s.vvideo_url || (!s.vvideo_reset && rr && rr.video_url ? rr.video_url : null);
       if (!s.vvideo_url && video) kept++;
       if (s.vredo_night) { video = (rr && rr.video_url && rr.video_url !== s.vredo_old_url) ? rr.video_url : null; if (!video) redoSent++; }
+      else if (!video) vNight++;
       formattedShots.push({
         ident: vid, vertical_of: s.ident, aspect_ratio: '9:16',
         title: (s.title || '') + ' (9:16)',
@@ -596,7 +598,8 @@ $('pushToGithubBtn').onclick = async () => {
     if (!putResJson.ok) throw new Error('Erreur JSON');
     for (const s of SHOTS.filter(s => s.video_reset || s.vvideo_reset)) { s.video_reset = false; s.vvideo_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
     $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '')
-      + (redoSent ? ` 🌙 ${redoSent} vidéo(s) à refaire : la génération de nuit les refera, puis « Récupérer les vidéos ».` : '');
+      + (redoSent ? ` 🌙 ${redoSent} vidéo(s) à refaire : la génération de nuit les refera, puis « Récupérer les vidéos ».` : '')
+      + (vNight ? ` 📱 ${vNight} vidéo(s) 9:16 à générer cette nuit.` : '');
   } catch (e) { $('ghStatus').className = 'status err'; $('ghStatus').textContent = '❌ ' + e.message; }
 };
 
@@ -635,7 +638,7 @@ $('pullFromGithubBtn').onclick = async () => {
           if (remoteShot.video_url === parent.vredo_old_url) continue;
           parent.vredo_night = false; delete parent.vredo_old_url;
         }
-        parent.vvideo_url = remoteShot.video_url;
+        parent.vvideo_url = remoteShot.video_url; parent.vnight = false;
         await LocalAPI.saveShot(parent);
         keepVideoCopy(vertView(parent));
         videoCount++;
@@ -1423,6 +1426,9 @@ function vKeyframes(s) {
   return { start: st ? st.url : null, end: en ? en.url : null };
 }
 const hasVertical = s => !!(s.vimages && s.vimages.some(x => x.role === 'start'));
+// La nuit ne fait que les 9:16 demandés (« 🌙 Générer cette nuit ») ; ceux qui ont déjà une vidéo restent sur GitHub.
+const sendsVertical = (s, remote = [], uid) => hasVertical(s) && !!(s.vnight || s.vredo_night || s.vvideo_url
+  || remote.some(x => x.video_url && (!uid || x.project_uid === uid) && sameIdent(x.ident, s.ident + '-v')));
 const vertView = s => ({ id: s.id + '-v', ident: (s.ident || '') + '-v', video_url: s.vvideo_url || null }); // pour la copie locale et l'export
 // Agnes suit le format de l'image de début : on vérifie qu'elle est bien verticale (sinon la vidéo ne le sera pas)
 const imageRatio = url => new Promise(res => { const im = new Image(); im.onload = () => res(im.naturalWidth / im.naturalHeight); im.onerror = () => res(null); im.src = url; });
@@ -1469,12 +1475,22 @@ window.genVerticalVideo = async (id, btn) => {
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Génération 9:16…';
   try {
     const url = await generateVerticalVideo(s, (status, elapsed, progress) => { btn.innerHTML = `⏳ ${progressLabel(status, elapsed, progress)}`; });
-    s.vvideo_url = url; s.vredo_night = false; delete s.vredo_old_url;
+    s.vvideo_url = url; s.vredo_night = false; s.vnight = false; delete s.vredo_old_url;
     await LocalAPI.saveShot(s);
     keepVideoCopy(vertView(s));
     toast(`${s.ident} : vidéo 9:16 générée !`, 'ok');
   } catch (e) { toast('Erreur 9:16 : ' + e.message, 'err'); }
   renderIndividualVideos(); renderShots();
+};
+// Pas encore de vidéo 9:16 : la demander (ou l'annuler) pour la génération de nuit
+window.toggleNightV = async id => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  if (s.vvideo_url) return toggleNightRedoV(id);
+  s.vnight = !s.vnight;
+  toast(s.vnight ? `${s.ident} 9:16 sera généré cette nuit : cliquez sur « Envoyer sur GitHub » pour le transmettre`
+    : `${s.ident} 9:16 : génération de nuit annulée (pensez à « Envoyer sur GitHub » si vous l'aviez déjà envoyé)`, 'ok');
+  await LocalAPI.saveShot(s);
+  renderIndividualVideos();
 };
 window.toggleNightRedoV = async id => {
   const s = SHOTS.find(x => x.id === id); if (!s) return;
@@ -1491,14 +1507,17 @@ function verticalBlock(s) {
   return `<details class="v916" ${on ? 'open' : ''}>
     <summary>📱 Version 9:16 <span style="font-weight:500;color:var(--text3, #6b7280)">(Shorts, TikTok, Reels)</span>
       ${s.vredo_night ? '<span class="badge" style="margin-left:auto;background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">🌙 À refaire</span>'
-        : s.vvideo_url ? '<span class="badge" style="margin-left:auto;background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">✅ Fait</span>' : ''}</summary>
+        : s.vvideo_url ? '<span class="badge" style="margin-left:auto;background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">✅ Fait</span>'
+        : s.vnight && hasVertical(s) ? '<span class="badge" style="margin-left:auto;background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">🌙 Cette nuit</span>' : ''}</summary>
     <div class="kf-pair">${slot('start', kf.start, 'début')}<span class="kf-arrow">→</span>${slot('end', kf.end, 'fin')}</div>
-    <div class="kf-hint">Même prompt et même durée que la version 16:9. La vidéo prend le format de l'image de début : elle doit être verticale (9:16). La génération de nuit la fait aussi, après « Envoyer sur GitHub ».</div>
+    <div class="kf-hint">Même prompt et même durée que la version 16:9. La vidéo prend le format de l'image de début : elle doit être verticale (9:16). Pour la nuit : « 🌙 Générer cette nuit », puis « Envoyer sur GitHub ».</div>
     ${s.vvideo_url ? `<video src="${esc(s.vvideo_url)}" controls playsinline></video>` : ''}
     ${hasVertical(s) ? `<button class="btn btn-gold" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="genVerticalVideo(${s.id}, this)">
       ${s.vvideo_url ? '🔄 Régénérer en 9:16' : '▶️ Générer en 9:16'} ${kf.end ? '(début → fin)' : '(depuis le début)'}</button>` : ''}
     ${s.vvideo_url || s.vredo_night ? `<button class="btn ${s.vredo_night ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightRedoV(${s.id})">
-      ${s.vredo_night ? '🌙 9:16 prévu cette nuit · Annuler' : '🌙 Refaire le 9:16 cette nuit'}</button>` : ''}
+      ${s.vredo_night ? '🌙 9:16 prévu cette nuit · Annuler' : '🌙 Refaire le 9:16 cette nuit'}</button>`
+      : hasVertical(s) ? `<button class="btn ${s.vnight ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightV(${s.id})" title="La génération de nuit fera cette vidéo 9:16 (pensez à « Envoyer sur GitHub »)">
+      ${s.vnight ? '🌙 9:16 prévu cette nuit · Annuler' : '🌙 Générer le 9:16 cette nuit'}</button>` : ''}
   </details>`;
 }
 
@@ -2589,7 +2608,7 @@ async function generateAllVideosBatch() {
         const onProg = (status, elapsed, progress) => { row.innerHTML = `<span class="spinner"></span> <b>${tag}</b>${kfTag} · ${esc(progressLabel(status, elapsed, progress))}`; };
         if (job.v) {
           const url = await generateVerticalVideo(s, onProg);
-          s.vvideo_url = url; s.vredo_night = false; delete s.vredo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(vertView(s));
+          s.vvideo_url = url; s.vredo_night = false; s.vnight = false; delete s.vredo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(vertView(s));
         } else {
           const url = await generateShotVideo(s, onProg);
           s.video_url = url; s.redo_night = false; delete s.redo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(s);
