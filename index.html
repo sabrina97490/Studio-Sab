@@ -1231,8 +1231,10 @@ const LocalAPI = (() => {
         const p = { model: AGNES_VID_MODEL, prompt: prompt || 'Cinematic motion', seconds: opts.seconds || "5", mode: "keyframe", size: "720P" };
         if (imgStart) p.first_frame = imgStart;
         if (opts.lastFrame) p.last_frame = opts.lastFrame;
-        if (opts.aspect) p.aspect_ratio = opts.aspect; // « 9:16 » pour la version verticale ; sinon rien (comportement d'origine)
         if (!p.first_frame && !p.last_frame) p.mode = 'text'; // keyframe exige au moins une image
+        // Format : seulement sans image. Avec une image, Agnes refuse aspect_ratio (400 « keyframe mode cannot set
+        // aspect_ratio; output follows the input image ») : la vidéo prend le format de l'image de début.
+        if (opts.aspect && p.mode === 'text') p.aspect_ratio = opts.aspect;
         const fatal = msg => { const e = new Error(msg); e.noRetry = true; return e; };
 
         let videoId = null;
@@ -1422,9 +1424,13 @@ function vKeyframes(s) {
 }
 const hasVertical = s => !!(s.vimages && s.vimages.some(x => x.role === 'start'));
 const vertView = s => ({ id: s.id + '-v', ident: (s.ident || '') + '-v', video_url: s.vvideo_url || null }); // pour la copie locale et l'export
+// Agnes suit le format de l'image de début : on vérifie qu'elle est bien verticale (sinon la vidéo ne le sera pas)
+const imageRatio = url => new Promise(res => { const im = new Image(); im.onload = () => res(im.naturalWidth / im.naturalHeight); im.onerror = () => res(null); im.src = url; });
 async function generateVerticalVideo(s, onProgress) {
   const kf = vKeyframes(s);
   if (!kf.start) throw new Error("Ajoutez d'abord l'image 9:16 de début");
+  const r = await imageRatio(kf.start);
+  if (r && r > 0.75) throw new Error(`l'image 9:16 de début de ${s.ident} n'est pas verticale (${r >= 1 ? 'paysage' : 'presque carrée'}) : Agnes donne à la vidéo le format de l'image de début`);
   return LocalAPI.genVideo(buildVideoPrompt(s, !!kf.end), kf.start, onProgress,
     { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration), aspect: '9:16' });
 }
@@ -1487,7 +1493,7 @@ function verticalBlock(s) {
       ${s.vredo_night ? '<span class="badge" style="margin-left:auto;background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">🌙 À refaire</span>'
         : s.vvideo_url ? '<span class="badge" style="margin-left:auto;background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">✅ Fait</span>' : ''}</summary>
     <div class="kf-pair">${slot('start', kf.start, 'début')}<span class="kf-arrow">→</span>${slot('end', kf.end, 'fin')}</div>
-    <div class="kf-hint">Même prompt et même durée que la version 16:9. La génération de nuit la fait aussi, après « Envoyer sur GitHub ».</div>
+    <div class="kf-hint">Même prompt et même durée que la version 16:9. La vidéo prend le format de l'image de début : elle doit être verticale (9:16). La génération de nuit la fait aussi, après « Envoyer sur GitHub ».</div>
     ${s.vvideo_url ? `<video src="${esc(s.vvideo_url)}" controls playsinline></video>` : ''}
     ${hasVertical(s) ? `<button class="btn btn-gold" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="genVerticalVideo(${s.id}, this)">
       ${s.vvideo_url ? '🔄 Régénérer en 9:16' : '▶️ Générer en 9:16'} ${kf.end ? '(début → fin)' : '(depuis le début)'}</button>` : ''}
