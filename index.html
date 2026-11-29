@@ -558,7 +558,8 @@ $('pushToGithubBtn').onclick = async () => {
         title: s.title,
         anim_prompt: s.anim_prompt || s.script || s.description || "Cinematic motion",
         images: (s.images || []).map(img => ({ url: img.url })),
-        video_url: video,        // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
+        video_url: video, 
+        skip_night: !video && !!s.skip_night, // retiré de la nuit depuis l'app       // Nouveaux champs (ignorés par l'ancien script, à lire pour le mode début → fin) :
         first_frame: kf.start,
         last_frame: kf.end,
         seconds: clampSeconds(s.clip_seconds || s.duration),
@@ -1635,7 +1636,8 @@ function renderIndividualVideos() {
       <div style="font-weight:bold; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.4rem;">
         <span style="font-size:.85rem;color:var(--navy);text-align:left">${esc(s.ident)} - ${esc((s.title || '').substring(0, 28))}${s.anim_type ? ` <span class="kf-type ${s.anim_type}">${ANIM_LABEL[s.anim_type]}</span>` : ''}</span>
         ${s.redo_night ? '<span class="badge" style="background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">🌙 À refaire</span>'
-          : s.video_url ? '<span class="badge" style="background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">✅ Fait</span>' : ''}
+          : s.video_url ? '<span class="badge" style="background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">✅ Fait</span>'
+          : !s.skip_night ? '<span class="badge" style="background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px;white-space:nowrap">🌙 Cette nuit</span>' : ''}
       </div>
 
       <div class="kf-pair">
@@ -1668,11 +1670,23 @@ function renderIndividualVideos() {
         ${s.video_url ? '🔄 Régénérer' : '▶️ Générer'} ${kf.end ? '(début → fin)' : '(depuis le début)'}
       </button>
       ${s.video_url || s.redo_night ? `<button class="btn ${s.redo_night ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightRedo(${s.id})" title="La génération de nuit refera ce plan (pensez à « Envoyer sur GitHub »). La vidéo actuelle reste jusqu'à l'arrivée de la nouvelle.">
-        ${s.redo_night ? '🌙 Prévu cette nuit · Annuler' : '🌙 Refaire cette nuit'}</button>` : ''}
+        ${s.redo_night ? '🌙 Prévu cette nuit · Annuler' : '🌙 Refaire cette nuit'}</button>`
+        : `<button class="btn btn-cyan" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightSkip(${s.id})" title="Les plans sans vidéo sont générés la nuit après « Envoyer sur GitHub ». Ce bouton retire ce plan de la nuit (ou l'y remet).">
+        ${s.skip_night ? '🌙 Générer cette nuit' : '🌙 Prévu cette nuit · Retirer'}</button>`}
       ${verticalBlock(s)}
     </div>`;
   }).join('');
 }
+
+// Plan sans vidéo : la nuit le génère d'office ; « Retirer » l'en exclut (skip_night, respecté par generate.js)
+window.toggleNightSkip = async id => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  s.skip_night = !s.skip_night;
+  toast(s.skip_night ? `${s.ident} retiré de la génération de nuit (pensez à « Envoyer sur GitHub »)`
+    : `${s.ident} sera généré cette nuit : cliquez sur « Envoyer sur GitHub » pour le transmettre`, 'ok');
+  await LocalAPI.saveShot(s);
+  renderIndividualVideos();
+};
 
 // « 🌙 Refaire cette nuit » : marque un plan pour que la génération de nuit refasse SA vidéo, sans toucher aux autres.
 // La vidéo actuelle reste visible jusqu'à ce que « Récupérer les vidéos » rapporte la nouvelle.
