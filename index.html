@@ -94,6 +94,17 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
 .kf-pair{display:grid;grid-template-columns:1fr auto 1fr;gap:.4rem;align-items:center;margin-bottom:.5rem}
 .kf-slot{position:relative}
 .kf-slot img,.kf-empty{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block}
+/* Version 9:16 (TikTok, Shorts, Reels) */
+.v916{margin-top:.7rem;border-top:1px dashed var(--line);padding-top:.5rem;text-align:left}
+.v916>summary{cursor:pointer;font-weight:700;font-size:.8rem;color:var(--navy);display:flex;align-items:center;gap:.4rem;min-height:34px;list-style:none}
+.v916>summary::-webkit-details-marker{display:none}
+.v916>summary::before{content:'▸';font-size:.7rem;transition:transform .15s}
+.v916[open]>summary::before{transform:rotate(90deg)}
+.v916 .kf-slot img,.v916 .kf-empty{aspect-ratio:9/16;max-height:200px;width:auto;max-width:100%;margin:0 auto}
+.v916 .kf-empty{width:112px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;cursor:pointer}
+.v916 .kf-slot{position:relative;text-align:center;width:fit-content;max-width:100%;margin:0 auto}
+.v916 .v-rm{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:none;background:rgba(15,27,45,.75);color:#fff;font-size:12px;cursor:pointer}
+.v916 video{display:block;max-height:360px;max-width:100%;margin:.5rem auto;border-radius:8px;border:2px solid var(--green);aspect-ratio:9/16;background:#000}
 .kf-empty{display:grid;place-items:center;background:#e8eef4;border-style:dashed;color:var(--ink2);font:600 11px var(--mono);cursor:pointer;text-align:center;padding:.3rem}
 .kf-empty:hover{background:#fff;border-color:var(--gold);color:var(--navy)}
 .kf-tag{position:absolute;top:4px;left:4px;background:var(--navy);color:#fff;font:700 11px var(--mono);padding:1px 6px;border-radius:99px;text-transform:uppercase}
@@ -472,7 +483,7 @@ async function nightRunRisk(user, repo, token) {
     if (!r.ok) return []; // token sans droit "Actions" : on ne peut pas vérifier, on n'empêche rien
     if (!(await r.json()).total_count) return [];
     const remote = await readRemoteStoryboard(user, repo, token) || [];
-    const local = new Set(SHOTS.map(s => s.ident));
+    const local = new Set([...SHOTS.map(s => s.ident), ...SHOTS.filter(hasVertical).map(s => s.ident + '-v')]);
     return remote.filter(s => !s.video_url && s.images && s.images.length && !local.has(s.ident)).map(s => s.ident);
   } catch (e) { return []; }
 }
@@ -506,6 +517,19 @@ $('pushToGithubBtn').onclick = async () => {
           img.url = `https://raw.githubusercontent.com/${user}/${repo}/main/images/${filename}`;
           await LocalAPI.saveShot(s);
         }
+      }
+      // Images 9:16 : même chemin, nom « P02_v_start.png »
+      for (const img of (s.vimages || [])) {
+        if (!img.url.startsWith('data:image/')) continue;
+        const ext = img.url.includes('image/jpeg') ? 'jpg' : 'png', filename = `${folder}/${slug(s.ident) || 'plan'}_v_${img.role}.${ext}`;
+        $('ghStatus').textContent = `⏳ Upload image ${filename}...`;
+        let sha = null;
+        const getRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { headers: { 'Authorization': `Bearer ${token}` } });
+        if (getRes.ok) { sha = (await getRes.json()).sha; }
+        const putRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `🤖 Upload ${filename}`, content: img.url.split(',')[1], sha }) });
+        if (!putRes.ok) throw new Error('Erreur image');
+        img.url = `https://raw.githubusercontent.com/${user}/${repo}/main/images/${filename}`;
+        await LocalAPI.saveShot(s);
       }
     }
     
@@ -542,6 +566,26 @@ $('pushToGithubBtn').onclick = async () => {
         project_name: PROJECT.name || ''
       };
     });
+    // Versions 9:16 : un plan « P02-v » de plus par plan qui a son image 9:16 de début.
+    // Mêmes protections que le 16:9 : on garde la vidéo déjà générée la nuit, sauf réinitialisation ou « refaire ».
+    for (const s of SHOTS.filter(hasVertical)) {
+      const vid = s.ident + '-v', kf = vKeyframes(s);
+      const rr = remote.find(x => x.project_uid === uid && sameIdent(x.ident, vid));
+      let video = s.vvideo_url || (!s.vvideo_reset && rr && rr.video_url ? rr.video_url : null);
+      if (!s.vvideo_url && video) kept++;
+      if (s.vredo_night) { video = (rr && rr.video_url && rr.video_url !== s.vredo_old_url) ? rr.video_url : null; if (!video) redoSent++; }
+      formattedShots.push({
+        ident: vid, vertical_of: s.ident, aspect_ratio: '9:16',
+        title: (s.title || '') + ' (9:16)',
+        anim_prompt: s.anim_prompt || s.script || s.description || 'Cinematic motion',
+        images: (s.vimages || []).map(img => ({ url: img.url })),
+        video_url: video,
+        first_frame: kf.start, last_frame: kf.end,
+        seconds: clampSeconds(s.clip_seconds || s.duration),
+        video_prompt: buildVideoPrompt(s, !!kf.end),
+        project_uid: uid, project_name: PROJECT.name || ''
+      });
+    }
     
     const jsonContent = JSON.stringify(formattedShots, null, 2);
     let sha = null;
@@ -550,7 +594,7 @@ $('pushToGithubBtn').onclick = async () => {
     const base64Content = btoa(unescape(encodeURIComponent(jsonContent)));
     const putResJson = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/storyboard.json`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '🤖 Update', content: base64Content, sha: sha }) });
     if (!putResJson.ok) throw new Error('Erreur JSON');
-    for (const s of SHOTS.filter(s => s.video_reset)) { s.video_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
+    for (const s of SHOTS.filter(s => s.video_reset || s.vvideo_reset)) { s.video_reset = false; s.vvideo_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
     $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '')
       + (redoSent ? ` 🌙 ${redoSent} vidéo(s) à refaire : la génération de nuit les refera, puis « Récupérer les vidéos ».` : '');
   } catch (e) { $('ghStatus').className = 'status err'; $('ghStatus').textContent = '❌ ' + e.message; }
@@ -584,6 +628,19 @@ $('pullFromGithubBtn').onclick = async () => {
 
     let videoCount = 0;
     for (const remoteShot of remoteData) {
+      if (remoteShot.vertical_of) { // version 9:16 d'un plan
+        const parent = SHOTS.find(s => s.ident === remoteShot.vertical_of);
+        if (!parent || !remoteShot.video_url) continue;
+        if (parent.vredo_night) {
+          if (remoteShot.video_url === parent.vredo_old_url) continue;
+          parent.vredo_night = false; delete parent.vredo_old_url;
+        }
+        parent.vvideo_url = remoteShot.video_url;
+        await LocalAPI.saveShot(parent);
+        keepVideoCopy(vertView(parent));
+        videoCount++;
+        continue;
+      }
       const localShot = SHOTS.find(s => s.ident === remoteShot.ident);
       if (localShot && remoteShot.video_url) {
         if (localShot.redo_night) {
@@ -619,6 +676,7 @@ $('resetVideosBtn').onclick = async () => {
     s.video_url = null;
     s.video_reset = true; // l'envoi sur GitHub effacera aussi le lien distant (sinon il serait conservé)
     s.redo_night = false; delete s.redo_old_url;
+    if (s.vvideo_url || hasVertical(s)) { s.vvideo_url = null; s.vvideo_reset = true; s.vredo_night = false; delete s.vredo_old_url; }
     await LocalAPI.saveShot(s);
   }
   renderShots();
@@ -1173,6 +1231,7 @@ const LocalAPI = (() => {
         const p = { model: AGNES_VID_MODEL, prompt: prompt || 'Cinematic motion', seconds: opts.seconds || "5", mode: "keyframe", size: "720P" };
         if (imgStart) p.first_frame = imgStart;
         if (opts.lastFrame) p.last_frame = opts.lastFrame;
+        if (opts.aspect) p.aspect_ratio = opts.aspect; // « 9:16 » pour la version verticale ; sinon rien (comportement d'origine)
         if (!p.first_frame && !p.last_frame) p.mode = 'text'; // keyframe exige au moins une image
         const fatal = msg => { const e = new Error(msg); e.noRetry = true; return e; };
 
@@ -1353,6 +1412,90 @@ async function generateShotVideo(s, onProgress) {
   return LocalAPI.genVideo(buildVideoPrompt(s, !!kf.end), kf.start, onProgress, { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration) });
 }
 
+// --- VERSION 9:16 ---
+// Un plan peut avoir, en plus de sa version 16:9, une version verticale avec SES images (début, fin facultative)
+// et SA vidéo : s.vimages = [{ url, name, role: 'start'|'end' }], s.vvideo_url. Même prompt et même durée que le 16:9.
+// Sur GitHub, elle part comme un plan « P02-v » (vertical_of: 'P02', aspect_ratio: '9:16') que la nuit génère en 9:16.
+function vKeyframes(s) {
+  const v = s.vimages || [], st = v.find(x => x.role === 'start'), en = v.find(x => x.role === 'end');
+  return { start: st ? st.url : null, end: en ? en.url : null };
+}
+const hasVertical = s => !!(s.vimages && s.vimages.some(x => x.role === 'start'));
+const vertView = s => ({ id: s.id + '-v', ident: (s.ident || '') + '-v', video_url: s.vvideo_url || null }); // pour la copie locale et l'export
+async function generateVerticalVideo(s, onProgress) {
+  const kf = vKeyframes(s);
+  if (!kf.start) throw new Error("Ajoutez d'abord l'image 9:16 de début");
+  return LocalAPI.genVideo(buildVideoPrompt(s, !!kf.end), kf.start, onProgress,
+    { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration), aspect: '9:16' });
+}
+function setVImage(s, role, url, name) {
+  s.vimages = (s.vimages || []).filter(x => x.role !== role);
+  s.vimages.push({ url, name, role });
+  s.vimages.sort((a, b) => (a.role === 'start' ? 0 : 1) - (b.role === 'start' ? 0 : 1));
+}
+window.addVerticalImage = (id, role) => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*';
+  input.onchange = (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      setVImage(s, role, ev.target.result, file.name);
+      await LocalAPI.saveShot(s);
+      renderIndividualVideos(); renderShots();
+      toast(`${s.ident} : image 9:16 de ${role === 'start' ? 'début' : 'fin'} ajoutée`, 'ok');
+    };
+    reader.readAsDataURL(file);
+  };
+  openPicker(input);
+};
+window.removeVerticalImage = async (id, role) => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  s.vimages = (s.vimages || []).filter(x => x.role !== role);
+  await LocalAPI.saveShot(s);
+  renderIndividualVideos(); renderShots();
+};
+window.genVerticalVideo = async (id, btn) => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  if (!hasVertical(s)) return toast("Ajoutez d'abord l'image 9:16 de début", 'err');
+  if (!API_KEYS.length) return toast('Configurez vos clés API', 'err');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Génération 9:16…';
+  try {
+    const url = await generateVerticalVideo(s, (status, elapsed, progress) => { btn.innerHTML = `⏳ ${progressLabel(status, elapsed, progress)}`; });
+    s.vvideo_url = url; s.vredo_night = false; delete s.vredo_old_url;
+    await LocalAPI.saveShot(s);
+    keepVideoCopy(vertView(s));
+    toast(`${s.ident} : vidéo 9:16 générée !`, 'ok');
+  } catch (e) { toast('Erreur 9:16 : ' + e.message, 'err'); }
+  renderIndividualVideos(); renderShots();
+};
+window.toggleNightRedoV = async id => {
+  const s = SHOTS.find(x => x.id === id); if (!s) return;
+  if (s.vredo_night) { s.vredo_night = false; delete s.vredo_old_url; toast(`${s.ident} 9:16 : refaire annulé`, 'ok'); }
+  else { s.vredo_night = true; s.vredo_old_url = s.vvideo_url || ''; toast(`${s.ident} 9:16 sera refait cette nuit : cliquez sur « Envoyer sur GitHub »`, 'ok'); }
+  await LocalAPI.saveShot(s);
+  renderIndividualVideos();
+};
+function verticalBlock(s) {
+  const kf = vKeyframes(s), on = hasVertical(s) || s.vvideo_url;
+  const slot = (role, url, label) => url
+    ? `<div class="kf-slot"><img src="${url}" alt="Image 9:16 de ${label}"><span class="kf-tag${role === 'end' ? ' end' : ''}">${label === 'début' ? 'Début' : 'Fin'}</span><button class="v-rm" onclick="removeVerticalImage(${s.id}, '${role}')" title="Retirer cette image" aria-label="Retirer l'image 9:16 de ${label}">✕</button></div>`
+    : `<div class="kf-slot"><div class="kf-empty" onclick="addVerticalImage(${s.id}, '${role}')" title="Ajouter l'image 9:16 de ${label}">＋ Image 9:16<br>de ${label}${role === 'end' ? '<br>(optionnel)' : ''}</div></div>`;
+  return `<details class="v916" ${on ? 'open' : ''}>
+    <summary>📱 Version 9:16 <span style="font-weight:500;color:var(--text3, #6b7280)">(Shorts, TikTok, Reels)</span>
+      ${s.vredo_night ? '<span class="badge" style="margin-left:auto;background:var(--navy);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">🌙 À refaire</span>'
+        : s.vvideo_url ? '<span class="badge" style="margin-left:auto;background:var(--green);color:#fff;padding:2px 6px;border-radius:10px;font-size:9px">✅ Fait</span>' : ''}</summary>
+    <div class="kf-pair">${slot('start', kf.start, 'début')}<span class="kf-arrow">→</span>${slot('end', kf.end, 'fin')}</div>
+    <div class="kf-hint">Même prompt et même durée que la version 16:9. La génération de nuit la fait aussi, après « Envoyer sur GitHub ».</div>
+    ${s.vvideo_url ? `<video src="${esc(s.vvideo_url)}" controls playsinline></video>` : ''}
+    ${hasVertical(s) ? `<button class="btn btn-gold" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="genVerticalVideo(${s.id}, this)">
+      ${s.vvideo_url ? '🔄 Régénérer en 9:16' : '▶️ Générer en 9:16'} ${kf.end ? '(début → fin)' : '(depuis le début)'}</button>` : ''}
+    ${s.vvideo_url || s.vredo_night ? `<button class="btn ${s.vredo_night ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightRedoV(${s.id})">
+      ${s.vredo_night ? '🌙 9:16 prévu cette nuit · Annuler' : '🌙 Refaire le 9:16 cette nuit'}</button>` : ''}
+  </details>`;
+}
+
 function progressLabel(status, elapsed, progress) {
   if (status === 'file_attente') return `File pleine, pause ${elapsed}s…`;
   const pct = Number.isFinite(progress) ? ` ${progress}%` : '';
@@ -1420,12 +1563,18 @@ function renderIndividualVideos() {
   const grid = $('vidIndividualGrid');
   if(!grid) return;
 
-  const eligible = SHOTS.filter(s => s.images && s.images.length > 0);
+  const eligible = SHOTS.filter(s => (s.images && s.images.length > 0) || hasVertical(s));
   if(!eligible.length) { grid.innerHTML = '<p class="hint-line">Aucun plan avec image.</p>'; return; }
 
   const isLocal = u => typeof u === 'string' && u.startsWith('data:');
 
   grid.innerHTML = eligible.map(s => {
+    if (!(s.images && s.images.length)) return `
+    <div class="card drop-zone" style="padding:.6rem; text-align:center;">
+      <div style="font-weight:bold; margin-bottom:.5rem; text-align:left; font-size:.85rem; color:var(--navy)">${esc(s.ident)} - ${esc((s.title || '').substring(0, 28))}</div>
+      <div class="kf-hint">Pas d'image 16:9 : seule la version 9:16 de ce plan sera générée.</div>
+      ${verticalBlock(s)}
+    </div>`;
     const kf = getKeyframes(s);
     const endVal = s.kf_end === 'next' ? 'next' : (Number.isInteger(s.kf_end) ? String(s.kf_end) : '');
     const startOpts = s.images.map((img, i) => `<option value="${i}" ${i === kf.startIdx ? 'selected' : ''}>Image ${i + 1}</option>`).join('');
@@ -1474,6 +1623,7 @@ function renderIndividualVideos() {
       </button>
       ${s.video_url || s.redo_night ? `<button class="btn ${s.redo_night ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightRedo(${s.id})" title="La génération de nuit refera ce plan (pensez à « Envoyer sur GitHub »). La vidéo actuelle reste jusqu'à l'arrivée de la nouvelle.">
         ${s.redo_night ? '🌙 Prévu cette nuit · Annuler' : '🌙 Refaire cette nuit'}</button>` : ''}
+      ${verticalBlock(s)}
     </div>`;
   }).join('');
 }
@@ -1976,7 +2126,7 @@ async function collectVoiceFiles(folder) {
 async function exportZip(mode = 'all') {
   const onlyVideos = mode === 'videos', onlyVoices = mode === 'voices';
   if (!SHOTS.length && !onlyVoices) return toast('Storyboard vide : rien à exporter', 'warn');
-  const withVideo = SHOTS.filter(s => s.video_url);
+  const withVideo = SHOTS.filter(s => s.video_url || s.vvideo_url);
   if (onlyVideos && !withVideo.length) return toast('Aucune vidéo générée pour le moment', 'warn');
   if (onlyVoices && !(PROJECT && PROJECT.uid && (await LocalAPI.voicesOf(PROJECT.uid)).length)) return toast('Aucune voix générée ou déposée pour le moment', 'warn');
 
@@ -2016,6 +2166,27 @@ async function exportZip(mode = 'all') {
           failed.push(`${prefix} vidéo : ${s.video_url}`);
           vidFailed.push({ label: prefix, url: s.video_url, why: e.message });
           missingVid.add(s.id);
+        }
+      }
+      // Version 9:16 : images dans images/, vidéo dans un dossier 9x16/ à part (même numéro que le plan)
+      if (!onlyVideos) {
+        for (const img of (s.vimages || [])) {
+          try {
+            const { data, mime } = await fetchBytes(img.url);
+            files.push({ name: `${base}/images/${prefix}-v_${img.role === 'start' ? 'debut' : 'fin'}.${extFrom(mime, img.url, 'png')}`, data });
+          } catch (e) { failed.push(`${prefix} image 9:16 : ${img.url.startsWith('data:') ? '(image locale illisible)' : img.url}`); }
+        }
+      }
+      if (s.vvideo_url) {
+        setSt(`⏳ Plan ${i}/${SHOTS.length} · vidéo 9:16…`);
+        try {
+          const r = await getShotVideo(vertView(s));
+          via[r.via] = (via[r.via] || 0) + 1;
+          const name = `${prefix}-v.${extFrom(r.blob.type, s.vvideo_url, 'mp4')}`;
+          files.push({ name: onlyVideos ? `${base}/9x16/${name}` : `${base}/videos/9x16/${name}`, data: new Uint8Array(await r.blob.arrayBuffer()) });
+        } catch (e) {
+          failed.push(`${prefix} vidéo 9:16 : ${s.vvideo_url}`);
+          vidFailed.push({ label: prefix + '-v', url: s.vvideo_url, why: e.message });
         }
       }
     }
@@ -2271,7 +2442,7 @@ $('uploadAllBtn').onclick = () => {
     const readUrl = f => new Promise(res => { const r = new FileReader(); r.onload = ev => res(ev.target.result); r.readAsDataURL(f); });
     const targetsOf = name => {
       const base = name.replace(/\.[^.]+$/, '').toLowerCase(), parts = base.split(/[_\s-]+/);
-      if (parts.includes('v') && !SHOTS.some(s => (s.image_files || []).some(f => f.toLowerCase() === name.toLowerCase()))) return null; // version verticale (P02-v.png)
+      if (parts.includes('v') && !SHOTS.some(s => (s.image_files || []).some(f => f.toLowerCase() === name.toLowerCase()))) return null; // version 9:16 (P02-v.png) : rangée à part
       return SHOTS.filter(s => (s.image_files && s.image_files.length)
         ? s.image_files.some(f => f.toLowerCase() === name.toLowerCase()) // tout fichier de la colonne Image
         : !!s.ident && (base === s.ident.toLowerCase() || parts.includes(s.ident.toLowerCase())));
@@ -2279,10 +2450,28 @@ $('uploadAllBtn').onclick = () => {
     // Le 1er fichier de la colonne Image est l'image de début : il passe en tête du plan
     const isFirstListed = (s, name) => !!(s.image_files && s.image_files.length ? s.image_files[0].toLowerCase() === name.toLowerCase()
       : /[-_ ](debut|début)\./i.test(name)); // « P08-debut.png » = image de début
-    const leftovers = [], vertical = []; let byName = 0;
+    const leftovers = [], vertical = []; let byName = 0, byV = 0;
+    // Version 9:16 : « P02-v.png » (début), « P34-fin-v.png » (fin), « P56-debut-v.png » (début ; alors « P56-v.png » est la fin)
+    const vFiles = new Map();
+    for (const file of files) {
+      const parts = file.name.replace(/\.[^.]+$/, '').toLowerCase().split(/[_\s-]+/);
+      if (!parts.includes('v')) continue;
+      const s = SHOTS.find(x => x.ident && parts.includes(x.ident.toLowerCase()));
+      if (!s) continue;
+      if (!vFiles.has(s)) vFiles.set(s, []);
+      vFiles.get(s).push({ file, kind: parts.some(x => x === 'debut' || x === 'début') ? 'debut' : parts.includes('fin') ? 'fin' : 'plain' });
+    }
+    for (const [s, list] of vFiles) {
+      const hasDebut = list.some(x => x.kind === 'debut') || (s.vimages || []).some(x => x.role === 'start' && /[-_ ](debut|début)[-_ ]/i.test(x.name));
+      for (const x of list) {
+        const role = x.kind === 'debut' ? 'start' : x.kind === 'fin' ? 'end' : (hasDebut ? 'end' : 'start');
+        setVImage(s, role, await readUrl(x.file), x.file.name); byV++;
+      }
+      await LocalAPI.saveShot(s);
+    }
     for (const file of files) {
       const targets = targetsOf(file.name);
-      if (targets === null) { vertical.push(file.name); continue; }
+      if (targets === null) { if (![...vFiles.values()].some(l => l.some(x => x.file === file))) vertical.push(file.name); continue; }
       if (!targets.length) { leftovers.push(file); continue; }
       const url = await readUrl(file);
       for (const s of targets) {
@@ -2303,8 +2492,8 @@ $('uploadAllBtn').onclick = () => {
       byName++;
     }
     files = leftovers;
-    if (byName) toast(`${byName} image(s) rangée(s) d'après leur nom` + (vertical.length ? ` · ${vertical.length} version(s) verticale(s) laissée(s) de côté` : ''), 'ok');
-    else if (vertical.length) toast(`${vertical.length} version(s) verticale(s) laissée(s) de côté (${vertical.slice(0, 3).join(', ')}…)`, 'warn');
+    if (byName || byV) toast(`${byName} image(s) rangée(s) d'après leur nom` + (byV ? ` · ${byV} image(s) 9:16 rangée(s) dans la version 9:16 de leur plan` : '') + (vertical.length ? ` · ${vertical.length} image(s) 9:16 sans plan correspondant` : ''), 'ok');
+    else if (vertical.length) toast(`${vertical.length} image(s) 9:16 sans plan correspondant (${vertical.slice(0, 3).join(', ')}…)`, 'warn');
     if (!files.length) { renderImgGrid(); renderShots(); renderIndividualVideos(); return; }
 
     // 2. Les autres : comportement d'origine (dans l'ordre, sur les plans sans image)
@@ -2377,18 +2566,30 @@ async function generateAllImagesBatch() {
 
 async function generateAllVideosBatch() {
   const conc = parseInt($('vidConcurrency').value)||1; const onlyClips = $('vidOnlyClips') && $('vidOnlyClips').checked; const queue = SHOTS.filter(s=>s.images.length > 0 && (!s.video_url || s.redo_night) && (!onlyClips || !s.anim_type || s.anim_type === 'clip')); // plans sans type (ancien format) : toujours générés
-  if(!queue.length) { toast(onlyClips ? 'Aucun plan « clip » avec image et sans vidéo (décochez l\'option pour inclure les plans fixes)' : 'Aucun plan avec image', 'warn'); return; }
+  // Versions 9:16 manquantes (ou à refaire) : générées dans le même lot, en 9:16
+  const vqueue = SHOTS.filter(s => hasVertical(s) && (!s.vvideo_url || s.vredo_night) && (!onlyClips || !s.anim_type || s.anim_type === 'clip'));
+  const jobs = [...queue.map(s => ({ s, v: false })), ...vqueue.map(s => ({ s, v: true }))];
+  if(!jobs.length) { toast(onlyClips ? 'Aucun plan « clip » avec image et sans vidéo (décochez l\'option pour inclure les plans fixes)' : 'Aucun plan avec image', 'warn'); return; }
+  queue.length = 0; queue.push(...jobs);
   let cursor=0, done=0; $('genVidSteps').classList.remove('hidden'); $('genVidSteps').innerHTML = `<div class="step">Progression: <span id="progVid">0/${queue.length}</span></div>`;
-  const rows = {}; queue.forEach((s, i) => { const row = document.createElement('div'); row.className = 'step'; row.innerHTML = `<span class="ico">⏳</span><b>${esc(s.ident)}</b> · En attente`; $('genVidSteps').appendChild(row); rows[i] = row; });
+  const tagOf = j => j.s.ident + (j.v ? ' (9:16)' : '');
+  const rows = {}; queue.forEach((j, i) => { const row = document.createElement('div'); row.className = 'step'; row.innerHTML = `<span class="ico">⏳</span><b>${esc(tagOf(j))}</b> · En attente`; $('genVidSteps').appendChild(row); rows[i] = row; });
   async function worker() {
     while(true) {
-      const i = cursor++; if(i >= queue.length) return; const s = queue[i]; const row = rows[i];
+      const i = cursor++; if(i >= queue.length) return; const job = queue[i], s = job.s, row = rows[i], tag = esc(tagOf(job));
       try {
-        row.className = 'step running'; row.innerHTML = `<span class="spinner"></span> <b>${esc(s.ident)}</b> · Création…`;
-        const kfTag = getKeyframes(s).end ? ' · début → fin' : '';
-        const url = await generateShotVideo(s, (status, elapsed, progress) => { row.innerHTML = `<span class="spinner"></span> <b>${esc(s.ident)}</b>${kfTag} · ${esc(progressLabel(status, elapsed, progress))}`; });
-        s.video_url = url; s.redo_night = false; delete s.redo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(s); done++; row.className = 'step done'; row.innerHTML = `✅ <b>${esc(s.ident)}</b>${kfTag} · Terminé`;
-      } catch(e) { done++; row.className = 'step error'; row.innerHTML = `❌ <b>${esc(s.ident)}</b> · ${esc(e.message)}`; }
+        row.className = 'step running'; row.innerHTML = `<span class="spinner"></span> <b>${tag}</b> · Création…`;
+        const kfTag = (job.v ? vKeyframes(s) : getKeyframes(s)).end ? ' · début → fin' : '';
+        const onProg = (status, elapsed, progress) => { row.innerHTML = `<span class="spinner"></span> <b>${tag}</b>${kfTag} · ${esc(progressLabel(status, elapsed, progress))}`; };
+        if (job.v) {
+          const url = await generateVerticalVideo(s, onProg);
+          s.vvideo_url = url; s.vredo_night = false; delete s.vredo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(vertView(s));
+        } else {
+          const url = await generateShotVideo(s, onProg);
+          s.video_url = url; s.redo_night = false; delete s.redo_old_url; await LocalAPI.saveShot(s); keepVideoCopy(s);
+        }
+        done++; row.className = 'step done'; row.innerHTML = `✅ <b>${tag}</b>${kfTag} · Terminé`;
+      } catch(e) { done++; row.className = 'step error'; row.innerHTML = `❌ <b>${tag}</b> · ${esc(e.message)}`; }
       $('progVid').textContent = `${done}/${queue.length}`;
     }
   }
