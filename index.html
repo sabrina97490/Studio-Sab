@@ -205,7 +205,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
         <div><label class="lab">Nom du dépôt</label><input type="text" id="ghRepo" placeholder="ex: studio-films-automation"></div>
       </div>
       <label class="lab">Token GitHub (PAT)</label>
-      <input type="password" id="ghToken" placeholder="ghp_...">
+      <input type="password" id="ghToken" placeholder="ghp_... ou github_pat_..." autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
       
       <div style="display:flex; gap:10px; margin-top:1rem;">
         <button class="btn btn-mega" id="pushToGithubBtn" style="background:var(--navy); flex:1">⬆️ Envoyer sur GitHub</button>
@@ -325,7 +325,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
         <button class="btn btn-cyan" id="puterLoginBtn">🔑 Se connecter à Puter</button>
       </div>
       <div class="row" style="grid-template-columns:2fr 1fr 1fr;margin-top:.4rem">
-        <div><label class="lab">Clé API Fish Audio</label><input type="password" id="fishKey" autocomplete="off" placeholder="Ta clé fish.audio"></div>
+        <div><label class="lab">Clé API Fish Audio</label><input type="password" id="fishKey" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Ta clé fish.audio"></div>
         <div><label class="lab">Modèle Fish</label><input type="text" id="fishModel" placeholder="s2.1-pro-free"></div>
         <div><label class="lab">Relais local (secours)</label><input type="text" id="fishRelay" placeholder="http://localhost:5174"></div>
       </div>
@@ -491,6 +491,8 @@ async function nightRunRisk(user, repo, token) {
 $('pushToGithubBtn').onclick = async () => {
   const user = $('ghUser').value.trim(), repo = $('ghRepo').value.trim(), token = $('ghToken').value.trim();
   if (!user || !repo || !token) return toast('Remplissez les infos', 'err');
+  const tokenPb = ghTokenProblem(token);
+  if (tokenPb) { $('ghStatus').classList.remove('hidden'); $('ghStatus').className = 'status err'; $('ghStatus').textContent = '❌ ' + tokenPb; $('ghToken').focus(); return; }
   $('ghStatus').classList.remove('hidden'); $('ghStatus').className = 'status'; $('ghStatus').textContent = '⏳ Vérification…';
   const atRisk = await nightRunRisk(user, repo, token);
   if (atRisk.length && !confirm(`⚠️ La génération de nuit tourne en ce moment sur GitHub.\n\nCes plans attendent encore leur vidéo et ne sont pas dans votre storyboard actuel : ${atRisk.join(', ')}.\nSi vous envoyez maintenant, la vidéo en cours de génération sera perdue.\n\nEnvoyer quand même ?`)) {
@@ -513,7 +515,7 @@ $('pushToGithubBtn').onclick = async () => {
           const getRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { headers: { 'Authorization': `Bearer ${token}` } });
           if (getRes.ok) { const data = await getRes.json(); sha = data.sha; }
           const putRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `🤖 Upload ${filename}`, content: base64Content, sha: sha }) });
-          if (!putRes.ok) throw new Error('Erreur image');
+          if (!putRes.ok) throw await ghFail(putRes, `Envoi de l'image ${filename}`);
           img.url = `https://raw.githubusercontent.com/${user}/${repo}/main/images/${filename}`;
           await LocalAPI.saveShot(s);
         }
@@ -527,7 +529,7 @@ $('pushToGithubBtn').onclick = async () => {
         const getRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { headers: { 'Authorization': `Bearer ${token}` } });
         if (getRes.ok) { sha = (await getRes.json()).sha; }
         const putRes = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/images/${filename}`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `🤖 Upload ${filename}`, content: img.url.split(',')[1], sha }) });
-        if (!putRes.ok) throw new Error('Erreur image');
+        if (!putRes.ok) throw await ghFail(putRes, `Envoi de l'image ${filename}`);
         img.url = `https://raw.githubusercontent.com/${user}/${repo}/main/images/${filename}`;
         await LocalAPI.saveShot(s);
       }
@@ -595,7 +597,7 @@ $('pushToGithubBtn').onclick = async () => {
     if (getResJson.ok) { sha = (await getResJson.json()).sha; }
     const base64Content = btoa(unescape(encodeURIComponent(jsonContent)));
     const putResJson = await fetch(`https://api.github.com/repos/${user}/${repo}/contents/storyboard.json`, { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '🤖 Update', content: base64Content, sha: sha }) });
-    if (!putResJson.ok) throw new Error('Erreur JSON');
+    if (!putResJson.ok) throw await ghFail(putResJson, 'Envoi du storyboard');
     for (const s of SHOTS.filter(s => s.video_reset || s.vvideo_reset)) { s.video_reset = false; s.vvideo_reset = false; await LocalAPI.saveShot(s); } // effacement transmis
     $('ghStatus').className = 'status ok'; $('ghStatus').textContent = '✅ Envoyé !' + (kept ? ` ${kept} vidéo(s) déjà générée(s) conservée(s) sur GitHub : faites « Récupérer les vidéos » pour les avoir dans l'app.` : '')
       + (redoSent ? ` 🌙 ${redoSent} vidéo(s) à refaire : la génération de nuit les refera, puis « Récupérer les vidéos ».` : '')
@@ -1519,6 +1521,25 @@ function verticalBlock(s) {
       : hasVertical(s) ? `<button class="btn ${s.vnight ? 'btn-gold' : 'btn-cyan'}" style="width:100%; padding:.3rem; font-size:.65rem; min-height:34px; margin-top:.4rem" onclick="toggleNightV(${s.id})" title="La génération de nuit fera cette vidéo 9:16 (pensez à « Envoyer sur GitHub »)">
       ${s.vnight ? '🌙 9:16 prévu cette nuit · Annuler' : '🌙 Générer le 9:16 cette nuit'}</button>` : ''}
   </details>`;
+}
+
+// --- GITHUB : jeton et messages d'erreur ---
+// Un vrai jeton commence par ghp_ / github_pat_ (≥ 40 caractères). 4 caractères = le navigateur y a mis le PIN de connexion.
+function ghTokenProblem(token) {
+  if (!token) return 'Collez votre jeton GitHub (ghp_… ou github_pat_…) dans « Token GitHub ».';
+  if (token.length < 30) return `Le « Token GitHub » ne contient que ${token.length} caractère(s) : ce n'est pas un jeton. Votre navigateur y a sans doute mis un mot de passe enregistré (le PIN de connexion). Effacez le champ et collez votre jeton GitHub (ghp_… ou github_pat_…).`;
+  return '';
+}
+async function ghFail(res, what) {
+  let detail = ''; try { detail = (await res.json()).message || ''; } catch (e) {}
+  const why = {
+    401: "GitHub refuse le jeton (401) : il a expiré, a été supprimé ou est mal collé. Créez-en un nouveau (GitHub → Settings → Developer settings → Personal access tokens) et collez-le dans « Token GitHub ».",
+    403: "GitHub refuse l'accès (403) : le jeton n'a pas le droit d'écrire dans ce dépôt (cochez « Contents : Read and write »), ou la limite d'appels est atteinte.",
+    404: "GitHub ne trouve pas le dépôt (404) : vérifiez le pseudo et le nom du dépôt, et que le jeton donne accès à ce dépôt.",
+    409: "Conflit GitHub (409) : le fichier a changé pendant l'envoi. Réessayez.",
+    422: "GitHub refuse le fichier (422)" + (detail ? ' : ' + detail : '') + '.'
+  }[res.status] || `GitHub a répondu ${res.status}${detail ? ' : ' + detail : ''}.`;
+  return new Error(`${what} — ${why}`);
 }
 
 function progressLabel(status, elapsed, progress) {
