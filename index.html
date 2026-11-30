@@ -80,6 +80,12 @@ input:focus,textarea:focus,select:focus{border-color:var(--gold);background:#fff
 #apiBody.open{display:block}
 #apiPanel input,#apiPanel textarea{background:#08142a;color:#fff;border-color:#2b4a70}
 #imgGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(300px,1fr)); gap: 1rem; margin-top: 1rem; }
+/* Variantes d'un plan (onglet Images) : même rendu que la première image, en vignettes 16:9 */
+#imgGrid .thumbnails { display: grid; grid-template-columns: repeat(2, 1fr); gap: .5rem; }
+#imgGrid .thumb { position: relative; aspect-ratio: 16/9; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; background: #e8eef4; }
+#imgGrid .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#imgGrid .thumb .rm { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: none; background: rgba(15,27,45,.75); color: #fff; font-size: 12px; cursor: pointer; display: grid; place-items: center; }
+#imgGrid .thumb .num { position: absolute; left: 6px; bottom: 6px; background: rgba(15,27,45,.75); color: #fff; font: 700 10px var(--mono); padding: 2px 6px; border-radius: 6px; }
 .drop-zone { border: 2px dashed transparent; transition: all 0.2s; }
 .drop-zone.dragover { border-color: var(--gold); background: #fff; transform: scale(1.02); }
 .ref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
@@ -1767,7 +1773,7 @@ function renderImgGrid() {
     const hasImg = s.images && s.images.length > 0;
     const imgUrl = hasImg ? s.images[0].url : null;
     
-    let thumbs = s.images.slice(1).map((img, idx) => `<div class="thumb" title="${esc(img.name)}"><img src="${img.url}"><button class="rm" onclick="removeImage(${s.id}, ${idx + 1})" title="Supprimer">✕</button></div>`).join('');
+    let thumbs = s.images.slice(1).map((img, idx) => `<div class="thumb" title="${esc(img.name)}"><img src="${img.url}" alt="Variante ${idx + 2} de ${esc(s.ident || '')}"><span class="num">Image ${idx + 2}</span><button class="rm" onclick="removeImage(${s.id}, ${idx + 1})" title="Supprimer" aria-label="Supprimer l'image ${idx + 2}">✕</button></div>`).join('');
 
     return `
       <div class="shot-card drop-zone" ondragover="event.preventDefault(); this.classList.add('dragover')" ondragleave="this.classList.remove('dragover')" ondrop="handleDrop(event, ${s.id})">
