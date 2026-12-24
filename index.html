@@ -411,8 +411,47 @@ let GLOBAL_STYLE_PROMPT = "";
 
 function toast(msg, type=''){ const t=$('toast'); t.textContent=msg; t.className='on '+type; setTimeout(()=>t.className=type, 3000); }
 function sanitizeKeys(keys) { const out=[]; (Array.isArray(keys)?keys:[]).forEach(k=>{ if(typeof k!=='string')return; k=k.replace(/[^\x00-\x7F]/g,"").trim(); if(k.length<20||!k.startsWith('sk-'))return; if(!out.includes(k))out.push(k); }); return out; }
-
-// --- NOUVEAU SYSTEME DE POOL DE CLES ET COOLDOWN ---
+// Parseur JSON robuste pour les réponses LLM (virgules traînantes, newlines, ```json, {} déséquilibrés)
+const ParseJSON = text => {
+  if (!text) return null;
+  let c = String(text).trim();
+  const fm = c.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fm) c = fm[1].trim();
+  const fb = c.indexOf('{'); if (fb < 0) return null;
+  c = c.slice(fb);
+  const lb = c.lastIndexOf('}'); if (lb > 0) c = c.slice(0, lb + 1);
+  let out = '', inS = false, escF = false;
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i];
+    if (escF) { out += ch; escF = false; continue; }
+    if (ch === '\\') { out += ch; escF = true; continue; }
+    if (ch === '"') { inS = !inS; out += ch; continue; }
+    if (inS) {
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { out += '\\r'; continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+      if (ch.charCodeAt(0) < 32) { out += '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'); continue; }
+    }
+    out += ch;
+  }
+  out = out.replace(/,\s*([}\]])/g, '$1');
+  try { return JSON.parse(out); } catch (e1) {}
+  let ob = 0, ok = 0, iS = false, eF = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (eF) { eF = false; continue; }
+    if (ch === '\\') { eF = true; continue; }
+    if (ch === '"') { iS = !iS; continue; }
+    if (iS) continue;
+    if (ch === '{') ob++; else if (ch === '}') ob--;
+    else if (ch === '[') ok++; else if (ch === ']') ok--;
+  }
+  let r = out;
+  if (iS) r += '"';
+  while (ok > 0) { r += ']'; ok--; }
+  while (ob > 0) { r += '}'; ob--; }
+  try { return JSON.parse(r); } catch (e2) { return null; }
+};
 function initKeyPool(keys) {
   KEY_POOL = keys.map((key, i) => ({ id: i, key, status: 'idle', cooldownUntil: 0 }));
 }
@@ -714,10 +753,8 @@ async function analyzeStoryboard() {
       response_format: { type: "json_object" }
     });
     
-    let content = res.choices[0].message.content;
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (jsonMatch) content = jsonMatch[0];
-    const data = JSON.parse(content);
+    const data = ParseJSON(res.choices[0].message.content);
+    if (!data) throw new Error('Réponse LLM illisible (JSON invalide)');
     
     EXTRACTED_ENTITIES = { characters: data.characters || [], locations: data.locations || [] };
     
@@ -1222,7 +1259,7 @@ const LocalAPI = (() => {
           if (!r.ok) {
              let errMsg = txt.slice(0,100);
              try { const j = JSON.parse(txt); if(j.error && j.error.message) errMsg = j.error.message; } catch(e){}
-             throw new Error(errMsg);
+             const err = new Error(errMsg); err.code = r.status; err.status = r.status; throw err;
           }
           return JSON.parse(txt);
         } finally { clearTimeout(tid); }
@@ -1412,9 +1449,101 @@ function clampSeconds(v) {
 
 // Prompt réellement envoyé : intention du plan + consigne de continuité + style global.
 // La doc Agnes (mode keyframe) recommande de décrire ce qui se passe ENTRE les deux images.
+// ===== PATCHS 4-5-6 : critique avant envoi + continuité entre plans =====
+const ENABLE_CRITIQUE = true;
+
+const getCont = () => (PROJECT && PROJECT.continuity) || { characters: {}, location: {}, lastShot: null };
+const setCont = async c => { if (!PROJECT) return; PROJECT.continuity = c; await LocalAPI.saveProject(PROJECT); };
+
+function buildContinuityBlock(shot) {
+  const c = getCont();
+  const parts = [];
+  const chars = Object.values(c.characters || {}).filter(x => x && x.wardrobe);
+  if (chars.length) {
+    parts.push('CONTINUITÉ PERSONNAGES (ne change rien) :\n' +
+      chars.map(x => `- ${x.name} : ${x.wardrobe}${x.hair ? ', ' + x.hair : ''}`).join('\n'));
+  }
+  if (c.location && c.location.place) {
+    parts.push(`DÉCOR : ${c.location.place}${c.location.timeOfDay ? ', ' + c.location.timeOfDay : ''}`);
+  }
+  if (c.lastShot && c.lastShot.framing) {
+    parts.push(`PLAN PRÉCÉDENT : cadrage ${c.lastShot.framing}${c.lastShot.axis ? ', axe caméra ' + c.lastShot.axis : ''}`);
+  }
+  return parts.join('\n');
+}
+
+let _contQueue = Promise.resolve();
+function updateContinuity(shot) {
+  _contQueue = _contQueue.then(() => _updateContinuityImpl(shot)).catch(() => {});
+  return _contQueue;
+}
+async function _updateContinuityImpl(shot) {
+  if (!API_KEYS.length) return;
+  try {
+    const sys = "Tu extrais l'état visuel d'un plan de film. JSON strict.";
+    const usr = `PLAN ${shot.ident} : ${shot.description || ''}
+PROMPT : ${shot.anim_prompt || ''}
+Extrais : {"characters":[{"name":"...","wardrobe":"...","hair":"..."}],"location":{"place":"","timeOfDay":"","weather":""},"lastShot":{"framing":"","axis":""}}`;
+    const raw = await LocalAPI.agnesCall('/chat/completions', {
+      model: AGNES_TXT_MODEL,
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+      temperature: 0.1, max_tokens: 400
+    }, 20);
+    const j = ParseJSON(raw.choices[0].message.content);
+    if (!j) return;
+    const c = getCont();
+    c.characters = c.characters || {};
+    for (const ch of (j.characters || [])) {
+      if (!ch || !ch.name) continue;
+      c.characters[ch.name] = { ...c.characters[ch.name], ...ch, name: ch.name };
+    }
+    if (j.location && typeof j.location === 'object') {
+      c.location = { ...c.location, ...j.location };
+    }
+    if (j.lastShot && typeof j.lastShot === 'object') {
+      c.lastShot = j.lastShot;
+    }
+    await setCont(c);
+  } catch (e) { /* silencieux */ }
+}
+
+async function critiqueVideoPrompt(shot, videoPrompt) {
+  if (!ENABLE_CRITIQUE || !API_KEYS.length) return { ok: true, prompt: videoPrompt };
+  try {
+    const sys = 'Tu es un directeur photo. Tu vérifies un prompt de génération vidéo avant envoi à un modèle vidéo. JSON uniquement.';
+    const usr = `PLAN : ${shot.ident} — ${shot.title || ''}
+DURÉE : ${clampSeconds(shot.clip_seconds || shot.duration)} s
+PROMPT ENVOYÉ :
+---
+${videoPrompt}
+---
+VÉRIFIE :
+1. Le prompt contredit-il le mode keyframe (ex: "static camera" ET "zoom in") ?
+2. Une consigne de continuité est-elle présente ?
+3. Le prompt dépasse-t-il 1900 caractères ?
+4. Y a-t-il des instructions contradictoires ?
+JSON : {"ok":true|false,"score":0-10,"issues":["..."],"fixed_prompt":"(vide si ok)"}`;
+    const raw = await LocalAPI.agnesCall('/chat/completions', {
+      model: AGNES_TXT_MODEL,
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+      temperature: 0.15, max_tokens: 1200
+    }, 30);
+    const j = ParseJSON(raw.choices[0].message.content);
+    if (!j) return { ok: true, prompt: videoPrompt };
+    if (j.ok === false && j.fixed_prompt && typeof j.fixed_prompt === 'string' && j.fixed_prompt.trim().length > 10) {
+      return { ok: false, score: j.score || 0, issues: j.issues || [], prompt: j.fixed_prompt.trim() };
+    }
+    return { ok: true, score: j.score || 0, issues: j.issues || [], prompt: videoPrompt };
+  } catch (e) {
+    return { ok: true, prompt: videoPrompt };
+  }
+}
+
 function buildVideoPrompt(s, hasEnd) {
   const base = (s.anim_prompt || s.description || s.script || 'Cinematic motion').trim();
   const parts = [base];
+  const cont = buildContinuityBlock(s);
+  if (cont) parts.push(cont);
   if (hasEnd) parts.push('The shot starts exactly on the first frame and moves with smooth, continuous motion to end exactly on the composition of the last frame. Keep characters, clothing, props and set identical between the two frames.');
   else parts.push('Keep characters, clothing and set consistent with the first frame.');
   if (GLOBAL_STYLE_PROMPT) parts.push('Visual style: ' + GLOBAL_STYLE_PROMPT);
@@ -1423,7 +1552,15 @@ function buildVideoPrompt(s, hasEnd) {
 
 async function generateShotVideo(s, onProgress) {
   const kf = getKeyframes(s);
-  return LocalAPI.genVideo(buildVideoPrompt(s, !!kf.end), kf.start, onProgress, { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration) });
+  let prompt = buildVideoPrompt(s, !!kf.end);
+  const crit = await critiqueVideoPrompt(s, prompt);
+  if (!crit.ok && crit.prompt && crit.prompt !== prompt) {
+    prompt = crit.prompt;
+    toast(`${s.ident} : prompt corrigé par le critique`, 'info');
+  }
+  const url = await LocalAPI.genVideo(prompt, kf.start, onProgress, { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration) });
+  updateContinuity(s).catch(() => {});
+  return url;
 }
 
 // --- VERSION 9:16 ---
@@ -1446,8 +1583,16 @@ async function generateVerticalVideo(s, onProgress) {
   if (!kf.start) throw new Error("Ajoutez d'abord l'image 9:16 de début");
   const r = await imageRatio(kf.start);
   if (r && r > 0.75) throw new Error(`l'image 9:16 de début de ${s.ident} n'est pas verticale (${r >= 1 ? 'paysage' : 'presque carrée'}) : Agnes donne à la vidéo le format de l'image de début`);
-  return LocalAPI.genVideo(buildVideoPrompt(s, !!kf.end), kf.start, onProgress,
+  let prompt = buildVideoPrompt(s, !!kf.end);
+  const crit = await critiqueVideoPrompt(s, prompt);
+  if (!crit.ok && crit.prompt && crit.prompt !== prompt) {
+    prompt = crit.prompt;
+    toast(`${s.ident} 9:16 : prompt corrigé par le critique`, 'info');
+  }
+  const url = await LocalAPI.genVideo(prompt, kf.start, onProgress,
     { lastFrame: kf.end, seconds: clampSeconds(s.clip_seconds || s.duration), aspect: '9:16' });
+  updateContinuity(s).catch(() => {});
+  return url;
 }
 function setVImage(s, role, url, name) {
   s.vimages = (s.vimages || []).filter(x => x.role !== role);
